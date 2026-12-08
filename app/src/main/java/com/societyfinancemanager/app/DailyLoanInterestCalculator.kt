@@ -20,9 +20,71 @@ data class PrincipalReduction(
     val amountPaise: Long
 )
 
+
+data class LoanInterestRateChange(
+    val effectiveDate: LocalDate,
+    val annualRatePercent: String
+)
+
+/** Daily ACT/365 Fixed accrual across dated rate changes and principal reductions. */
 object DailyLoanInterestCalculator {
     private val HUNDRED = BigDecimal("100")
     private val DAYS_IN_YEAR = BigDecimal("365")
+
+
+    fun accruedInterestWithRateHistoryPaise(
+        openingPrincipalPaise: Long,
+        startDate: LocalDate,
+        endDateExclusive: LocalDate,
+        rateHistory: List<LoanInterestRateChange>,
+        principalReductions: List<PrincipalReduction> = emptyList()
+    ): Long {
+        require(openingPrincipalPaise >= 0) { "Opening principal cannot be negative." }
+        require(!endDateExclusive.isBefore(startDate)) { "End date cannot be before start date." }
+        require(rateHistory.isNotEmpty()) { "At least one dated interest rate is required." }
+        val rates = rateHistory.sortedBy { it.effectiveDate }
+        require(rates.map { it.effectiveDate }.distinct().size == rates.size) {
+            "Only one interest rate may be recorded per effective date."
+        }
+        require(!rates.first().effectiveDate.isAfter(startDate)) {
+            "A rate effective on or before the accrual start date is required."
+        }
+        rates.forEach {
+            val rate = BigDecimal(it.annualRatePercent.trim())
+            require(rate >= BigDecimal.ZERO && rate <= BigDecimal("100")) {
+                "Annual interest rate must be between 0 and 100."
+            }
+        }
+        principalReductions.forEach {
+            require(it.amountPaise > 0) { "Principal reductions must be greater than zero." }
+            require(!it.effectiveDate.isBefore(startDate) && it.effectiveDate.isBefore(endDateExclusive)) {
+                "Principal reductions must fall inside the accrual period."
+            }
+        }
+        val reductionsByDate = principalReductions.groupBy { it.effectiveDate }
+        val boundaries = (rates.map { it.effectiveDate } +
+            principalReductions.map { it.effectiveDate } +
+            listOf(startDate, endDateExclusive))
+            .filter { !it.isBefore(startDate) && !it.isAfter(endDateExclusive) }
+            .distinct()
+            .sorted()
+        var principal = openingPrincipalPaise
+        var total = BigDecimal.ZERO
+        for (index in 0 until boundaries.lastIndex) {
+            val segmentStart = boundaries[index]
+            val segmentEnd = boundaries[index + 1]
+            reductionsByDate[segmentStart].orEmpty().forEach { reduction ->
+                principal = Math.subtractExact(principal, reduction.amountPaise)
+                require(principal >= 0L) { "Principal reductions exceed the outstanding principal on $segmentStart." }
+            }
+            val applicableRate = rates.last { !it.effectiveDate.isAfter(segmentStart) }.annualRatePercent
+            val segmentInterest = accruedInterestPaise(
+                principal, applicableRate, segmentStart, segmentEnd
+            )
+            total = total.add(BigDecimal.valueOf(segmentInterest))
+        }
+        return total.setScale(0, RoundingMode.HALF_UP).longValueExact()
+    }
 
     fun accruedInterestPaise(
         openingPrincipalPaise: Long,
