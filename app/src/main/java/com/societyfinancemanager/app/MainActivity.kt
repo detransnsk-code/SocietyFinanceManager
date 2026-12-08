@@ -134,6 +134,11 @@ private fun SocietyFinanceApp() {
                 Modifier.padding(innerPadding)
             )
 
+            2 -> LoansScreen(
+                isMarathi,
+                Modifier.padding(innerPadding)
+            )
+
             else -> PlaceholderScreen(
                 title = if (isMarathi) {
                     tabs[selectedTab].marathi
