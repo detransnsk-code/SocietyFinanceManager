@@ -38,10 +38,19 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug
 
-      - name: Upload debug APK
+      - name: Upload debug APK to GitHub
         uses: actions/upload-artifact@v4
         with:
           name: Society-Finance-Manager-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload APK to Appetize
+        uses: appetizeio/github-action-appetize@v1.1.0
+        with:
+          apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
+          publicKey: ${{ secrets.APPETIZE_PUBLIC_KEY }}
+          appFile: app/build/outputs/apk/debug/app-debug.apk
+          platform: 'android'
+          note: 'Automated GitHub Actions build'
