@@ -114,6 +114,66 @@ internal class ShareLedgerDatabase(context: Context) {
         }
     }
 
+    fun getMembershipBalanceAsOf(societyId: Long, throughDate: String): Long {
+        LocalDate.parse(throughDate)
+        var balance = 0L
+        getTransactions(societyId)
+            .filter { it.date <= throughDate }
+            .sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
+            .forEach { entry ->
+                when (entry.type) {
+                    ShareTransactionType.MEMBERSHIP_RECEIPT ->
+                        balance = Math.addExact(balance, entry.amountPaise)
+                    ShareTransactionType.MEMBERSHIP_TO_SHARE ->
+                        balance = Math.subtractExact(balance, entry.amountPaise)
+                }
+            }
+        require(balance >= 0L) { "Historical membership ledger is negative on $throughDate." }
+        return balance
+    }
+
+    /** Posts the March 31 transfer and closing marker atomically. */
+    fun closeFinancialYear(societyId: Long, financialYearStart: Int): Long {
+        require(financialYearStart in 1900..9998) { "Enter a valid financial-year start year." }
+        val closingDate = LocalDate.of(financialYearStart + 1, 3, 31).toString()
+        db.beginTransaction()
+        try {
+            val alreadyClosed = db.rawQuery(
+                "SELECT 1 FROM financial_year_closings WHERE society_id = ? AND financial_year_start = ? LIMIT 1",
+                arrayOf(societyId.toString(), financialYearStart.toString())
+            ).use { it.moveToFirst() }
+            require(!alreadyClosed) { "This financial year has already been closed for this society." }
+
+            val amount = getMembershipBalanceAsOf(societyId, closingDate)
+            if (amount > 0L) {
+                validateChronologicalLedger(societyId, closingDate, ShareTransactionType.MEMBERSHIP_TO_SHARE, amount)
+                val transfer = ContentValues().apply {
+                    put("society_id", societyId)
+                    put("transaction_date", closingDate)
+                    put("transaction_type", ShareTransactionType.MEMBERSHIP_TO_SHARE)
+                    put("amount_paise", amount)
+                    put("reference", "FY $financialYearStart-${(financialYearStart + 1).toString().takeLast(2)} closing")
+                    put("notes", "Automatic internal transfer at financial-year closing; no cash receipt.")
+                    put("created_at", System.currentTimeMillis())
+                }
+                db.insertOrThrow("share_transactions", null, transfer)
+            }
+
+            val closing = ContentValues().apply {
+                put("society_id", societyId)
+                put("financial_year_start", financialYearStart)
+                put("closing_date", closingDate)
+                put("transferred_amount_paise", amount)
+                put("created_at", System.currentTimeMillis())
+            }
+            db.insertOrThrow("financial_year_closings", null, closing)
+            db.setTransactionSuccessful()
+            return amount
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /**
      * Replays the dated ledger including the proposed entry, preventing
      * backdated entries from making historical or later balances negative.
@@ -224,6 +284,8 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     var showForm by remember { mutableStateOf(false) }
     var showSocietyPicker by remember { mutableStateOf(false) }
     var showTypePicker by remember { mutableStateOf(false) }
+    var showYearEndDialog by remember { mutableStateOf(false) }
+    var financialYearStart by remember { mutableStateOf((if (LocalDate.now().monthValue >= 4) LocalDate.now().year else LocalDate.now().year - 1).toString()) }
     var type by remember { mutableStateOf(ShareTransactionType.SALARY_DEDUCTION) }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var amount by remember { mutableStateOf("") }
@@ -267,6 +329,14 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 showForm = true
             }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (isMarathi) "+ नवीन नोंद जोडा" else "+ Add share transaction")
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                financialYearStart = (if (LocalDate.now().monthValue >= 4) LocalDate.now().year else LocalDate.now().year - 1).toString()
+                error = ""
+                showYearEndDialog = true
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (isMarathi) "आर्थिक वर्ष बंद करा (३१ मार्च)" else "Close financial year (31 March)")
             }
             Spacer(Modifier.height(8.dp))
             Text(if (isMarathi) "व्यवहार इतिहास" else "Transaction history", style = MaterialTheme.typography.titleMedium)
@@ -319,6 +389,58 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 }) { Text(if (isMarathi) "जतन करा" else "Save") }
             },
             dismissButton = { TextButton(onClick = { showForm = false }) { Text(if (isMarathi) "रद्द करा" else "Cancel") } }
+        )
+    }
+
+    if (showYearEndDialog) {
+        val year = financialYearStart.toIntOrNull()
+        val closingDate = year?.takeIf { it in 1900..9998 }?.let { LocalDate.of(it + 1, 3, 31).toString() }
+        val preview = if (closingDate != null && selectedSociety != null) {
+            runCatching { ledger.getMembershipBalanceAsOf(selectedSociety!!.id, closingDate) }.getOrNull()
+        } else null
+        AlertDialog(
+            onDismissRequest = { showYearEndDialog = false },
+            title = { Text(if (isMarathi) "आर्थिक वर्ष समाप्ती" else "Financial-year closing") },
+            text = {
+                Column {
+                    Text(if (isMarathi) "आर्थिक वर्ष सुरू होण्याचे वर्ष (उदा. २०२५ म्हणजे २०२५-२६)" else "Financial year start year (e.g. 2025 means FY 2025–26)")
+                    OutlinedTextField(
+                        value = financialYearStart,
+                        onValueChange = { financialYearStart = it.filter(Char::isDigit).take(4) },
+                        label = { Text(if (isMarathi) "सुरुवातीचे वर्ष" else "Start year") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(if (closingDate != null) "Closing date: $closingDate" else "Enter a valid year.")
+                    Text(if (preview != null) "Membership balance to transfer: ₹${money(preview)}" else "Unable to calculate the historical balance. Check the ledger.")
+                    Text(
+                        if (isMarathi) "पुष्टी केल्यावर ३१ मार्च रोजी उपलब्ध सभासद निधी भागभांडवलात अंतर्गत हस्तांतरित होईल. रोख जमा होणार नाही. एकाच वर्षाचे हस्तांतरण पुन्हा होऊ शकत नाही."
+                        else "Confirming posts an internal transfer of the available membership balance to share capital on 31 March. It is not a cash deposit. The same year cannot be closed twice.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = closingDate != null && preview != null && selectedSociety != null,
+                    onClick = {
+                        try {
+                            val society = selectedSociety ?: error("Select a society.")
+                            ledger.closeFinancialYear(society.id, year!!)
+                            refresh()
+                            showYearEndDialog = false
+                        } catch (e: Exception) {
+                            error = e.message ?: "Could not close financial year."
+                        }
+                    }
+                ) { Text(if (isMarathi) "पुष्टी करा व बंद करा" else "Confirm and close") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showYearEndDialog = false }) {
+                    Text(if (isMarathi) "रद्द करा" else "Cancel")
+                }
+            }
         )
     }
 
