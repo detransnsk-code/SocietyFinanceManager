@@ -96,17 +96,7 @@ internal class ShareLedgerDatabase(context: Context) {
 
         db.beginTransaction()
         try {
-            val balance = getBalances(societyId)
-            when (type) {
-                ShareTransactionType.MEMBERSHIP_TO_SHARE ->
-                    require(amountPaise <= balance.membershipBalancePaise) {
-                        "Transfer exceeds the available membership balance."
-                    }
-                ShareTransactionType.SHARE_WITHDRAWAL ->
-                    require(amountPaise <= balance.shareCapitalPaise) {
-                        "Withdrawal exceeds the available share capital."
-                    }
-            }
+            validateChronologicalLedger(societyId, date, type, amountPaise)
             val values = ContentValues().apply {
                 put("society_id", societyId)
                 put("transaction_date", date)
@@ -124,6 +114,40 @@ internal class ShareLedgerDatabase(context: Context) {
         }
     }
 
+    /**
+     * Replays the dated ledger including the proposed entry, preventing
+     * backdated entries from making historical or later balances negative.
+     */
+    private fun validateChronologicalLedger(
+        societyId: Long, date: String, type: String, amountPaise: Long
+    ) {
+        val entries = getTransactions(societyId).toMutableList()
+        entries.add(ShareTransaction(Long.MAX_VALUE, societyId, date, type, amountPaise, "", ""))
+        var membershipBalance = 0L
+        var shareBalance = 0L
+        entries.sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
+            .forEach { entry ->
+                when (entry.type) {
+                    ShareTransactionType.MEMBERSHIP_RECEIPT ->
+                        membershipBalance = Math.addExact(membershipBalance, entry.amountPaise)
+                    ShareTransactionType.MEMBERSHIP_TO_SHARE -> {
+                        membershipBalance = Math.subtractExact(membershipBalance, entry.amountPaise)
+                        require(membershipBalance >= 0L) {
+                            "Membership transfer would exceed the available balance on " + entry.date + "."
+                        }
+                        shareBalance = Math.addExact(shareBalance, entry.amountPaise)
+                    }
+                    ShareTransactionType.SHARE_DEPOSIT, ShareTransactionType.SHARE_INTEREST ->
+                        shareBalance = Math.addExact(shareBalance, entry.amountPaise)
+                    ShareTransactionType.SHARE_WITHDRAWAL -> {
+                        shareBalance = Math.subtractExact(shareBalance, entry.amountPaise)
+                        require(shareBalance >= 0L) {
+                            "Share withdrawal would exceed the available balance on " + entry.date + "."
+                        }
+                    }
+                }
+            }
+    }
     fun getTransactions(societyId: Long? = null): List<ShareTransaction> {
         val result = mutableListOf<ShareTransaction>()
         db.query(
