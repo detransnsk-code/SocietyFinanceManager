@@ -139,14 +139,14 @@ private fun SocietyFinanceApp() {
                 Modifier.padding(innerPadding)
             )
 
-            else -> PlaceholderScreen(
-                title = if (isMarathi) {
-                    tabs[selectedTab].marathi
-                } else {
-                    tabs[selectedTab].english
-                },
-                isMarathi = isMarathi,
-                modifier = Modifier.padding(innerPadding)
+            3 -> SharesScreen(
+                isMarathi,
+                Modifier.padding(innerPadding)
+            )
+
+            4 -> ReportsScreen(
+                isMarathi,
+                Modifier.padding(innerPadding)
             )
         }
     }
