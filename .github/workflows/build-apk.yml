@@ -63,11 +63,22 @@ jobs:
       - name: Build release APK
         run: gradle assembleRelease
 
+      - name: Build Google Play Android App Bundle
+        run: gradle bundleRelease
+
       - name: Upload release APK to GitHub
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.RELEASE_ARTIFACT_NAME }}
           path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload signed Android App Bundle for Google Play
+        uses: actions/upload-artifact@v4
+        with:
+          name: Society-Finance-Manager-google-play-aab
+          path: app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 30
 
