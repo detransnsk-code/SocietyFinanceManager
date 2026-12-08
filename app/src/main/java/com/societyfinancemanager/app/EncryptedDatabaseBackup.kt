@@ -3,18 +3,19 @@ package com.societyfinancemanager.app
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.util.Log
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 
 /**
- * Encrypted database backup/restore.
+ * Password-encrypted backup and staged database restore.
  *
- * Backups are generated from a SQLite VACUUM INTO snapshot so committed data is
- * captured consistently, including WAL content. Restore is staged and applied
- * only on the next cold app start, after Android has released all database handles.
+ * The plaintext staged database is kept only in app-private internal storage.
+ * It must be replaced by an encrypted-at-rest staging design before this feature
+ * is considered a complete security boundary.
  */
 internal object EncryptedDatabaseBackup {
+    private const val TAG = "EncryptedDatabaseBackup"
     private const val DATABASE_NAME = "society_manager.db"
     private const val PENDING_RESTORE_NAME = "society_manager.restore.pending"
     private const val MAX_BACKUP_BYTES = 256 * 1024 * 1024
@@ -24,33 +25,39 @@ internal object EncryptedDatabaseBackup {
         val databaseFile = context.getDatabasePath(DATABASE_NAME)
         require(databaseFile.isFile) { "No Society Finance Manager database exists yet." }
         val snapshot = File(context.cacheDir, "society-manager-backup-${System.nanoTime()}.db")
+        var plain: ByteArray? = null
+        var encrypted: ByteArray? = null
         try {
             snapshot.delete()
             val db = SQLiteDatabase.openDatabase(databaseFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
             try {
-                db.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() }
+                db.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { cursor ->
+                    require(cursor.moveToFirst()) { "Could not checkpoint the database before backup." }
+                    require(cursor.getInt(0) == 0) { "Database is busy; close other screens and retry the backup." }
+                }
                 val escapedPath = snapshot.absolutePath.replace("'", "''")
                 db.execSQL("VACUUM INTO '$escapedPath'")
             } finally {
                 db.close()
             }
             validateDatabase(snapshot)
-            require(snapshot.length() in 1..MAX_BACKUP_BYTES.toLong()) { "Database backup is empty or too large." }
-            val plain = snapshot.readBytes()
-            val encrypted = EncryptedBackupCodec.encrypt(plain, password)
+            require(snapshot.length() in 1..MAX_BACKUP_BYTES.toLong()) {
+                "Database backup is empty or too large."
+            }
+            plain = snapshot.readBytes()
+            encrypted = EncryptedBackupCodec.encrypt(plain, password)
             context.contentResolver.openOutputStream(destination, "w")?.use { it.write(encrypted) }
                 ?: throw IllegalStateException("Could not open the selected backup destination.")
-            encrypted.fill(0)
-            plain.fill(0)
         } finally {
+            plain?.fill(0)
+            encrypted?.fill(0)
             snapshot.delete()
         }
     }
 
     /**
-     * Decrypts and validates a selected backup, then stages it for installation
-     * after the user force-stops and reopens the app. No live database is replaced
-     * while database helpers may still be open.
+     * Validates a backup before staging. Restore is installed only at next process
+     * startup, before the activity creates any database helper.
      */
     fun stageRestore(context: Context, source: Uri, password: CharArray) {
         val encrypted = context.contentResolver.openInputStream(source)?.use { input ->
@@ -67,12 +74,12 @@ internal object EncryptedDatabaseBackup {
             output.toByteArray()
         } ?: throw IllegalStateException("Could not read the selected backup file.")
 
-        val plain = EncryptedBackupCodec.decrypt(encrypted, password)
-        encrypted.fill(0)
-        require(plain.size in 1..MAX_BACKUP_BYTES) { "Backup file is empty or too large." }
+        var plain: ByteArray? = null
         val staged = File(context.filesDir, PENDING_RESTORE_NAME)
         val temporary = File(context.filesDir, "$PENDING_RESTORE_NAME.tmp")
         try {
+            plain = EncryptedBackupCodec.decrypt(encrypted, password)
+            require(plain.size in 1..MAX_BACKUP_BYTES) { "Backup file is empty or too large." }
             FileOutputStream(temporary).use { it.write(plain); it.fd.sync() }
             validateDatabase(temporary)
             if (staged.exists() && !staged.delete()) {
@@ -82,44 +89,82 @@ internal object EncryptedDatabaseBackup {
                 throw IllegalStateException("Could not stage the validated backup for restore.")
             }
         } finally {
-            plain.fill(0)
+            encrypted.fill(0)
+            plain?.fill(0)
             temporary.delete()
         }
     }
 
-    /** Called from Application startup before any screen opens the database. */
-    fun applyPendingRestore(context: Context) {
+    /**
+     * Returns null on success/no pending restore, or a user-safe error message.
+     * Never crashes app startup. A rollback file is recovered before a new attempt.
+     */
+    fun applyPendingRestore(context: Context): String? {
         val staged = File(context.filesDir, PENDING_RESTORE_NAME)
-        if (!staged.isFile) return
-        validateDatabase(staged)
-
         val database = context.getDatabasePath(DATABASE_NAME)
-        database.parentFile?.let { if (!it.exists() && !it.mkdirs()) error("Cannot access app database directory.") }
         val rollback = File(context.filesDir, "society_manager.restore.rollback")
         val replacement = File(database.parentFile, "${DATABASE_NAME}.restore.tmp")
         val wal = File(database.absolutePath + "-wal")
         val shm = File(database.absolutePath + "-shm")
+
         try {
-            wal.delete()
-            shm.delete()
-            rollback.delete()
-            if (database.exists() && !database.renameTo(rollback)) {
+            recoverInterruptedRestore(database, rollback)
+            if (!staged.isFile) return null
+            validateDatabase(staged)
+            database.parentFile?.let {
+                if (!it.exists() && !it.mkdirs()) error("Cannot access app database directory.")
+            }
+
+            // At this point app startup has not created any SocietyDatabase helper.
+            require(!wal.exists() || wal.delete()) { "Could not remove the old database WAL file." }
+            require(!shm.exists() || shm.delete()) { "Could not remove the old database shared-memory file." }
+
+            val hadOriginal = database.exists()
+            if (hadOriginal && !database.renameTo(rollback)) {
                 throw IllegalStateException("Could not safely preserve the current database.")
             }
-            if (!staged.copyTo(replacement, overwrite = true).exists() ||
-                !replacement.renameTo(database)
-            ) {
-                throw IllegalStateException("Could not install the restored database.")
+
+            try {
+                staged.copyTo(replacement, overwrite = true)
+                FileOutputStream(replacement, true).use { it.fd.sync() }
+                if (!replacement.renameTo(database)) {
+                    throw IllegalStateException("Could not install the restored database.")
+                }
+                validateDatabase(database)
+                require(staged.delete()) { "Restored database installed, but the pending backup marker could not be removed." }
+                rollback.delete()
+            } catch (error: Exception) {
+                database.delete()
+                if (rollback.exists() && !rollback.renameTo(database)) {
+                    Log.e(TAG, "Restore failed and rollback could not be renamed; rollback file retained.", error)
+                }
+                throw error
             }
-            validateDatabase(database)
-            staged.delete()
-            rollback.delete()
+            return null
         } catch (error: Exception) {
-            database.delete()
-            if (rollback.exists()) rollback.renameTo(database)
-            throw error
+            Log.e(TAG, "Pending database restore was not applied.", error)
+            return error.message ?: "Restore could not be completed. Your existing database was preserved where possible."
         } finally {
             replacement.delete()
+        }
+    }
+
+    private fun recoverInterruptedRestore(database: File, rollback: File) {
+        if (!rollback.exists()) return
+        if (!database.exists()) {
+            if (!rollback.renameTo(database)) {
+                throw IllegalStateException("An interrupted restore was found, but the previous database could not be recovered.")
+            }
+            return
+        }
+        val currentIsValid = runCatching { validateDatabase(database) }.isSuccess
+        if (currentIsValid) {
+            rollback.delete()
+        } else {
+            database.delete()
+            if (!rollback.renameTo(database)) {
+                throw IllegalStateException("The current database is invalid and the previous database could not be recovered.")
+            }
         }
     }
 
@@ -138,10 +183,7 @@ internal object EncryptedDatabaseBackup {
             }
             val requiredTables = setOf("societies", "loans", "loan_payments", "share_transactions", "audit_log")
             val foundTables = mutableSetOf<String>()
-            db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table'",
-                null
-            ).use { cursor ->
+            db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { cursor ->
                 while (cursor.moveToNext()) foundTables.add(cursor.getString(0))
             }
             require(foundTables.containsAll(requiredTables)) {
