@@ -54,6 +54,7 @@ class SocietyDatabase(context: Context) :
         createFinancialYearClosingsTable(db)
         createSalaryReconciliationsTable(db)
         createAuditLogAndTriggers(db)
+        createLoanRateHistoryAuditTriggers(db)
     }
 
     private fun createLoansTable(db: SQLiteDatabase) {
@@ -138,6 +139,29 @@ class SocietyDatabase(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_loan_rate_history_loan_date ON loan_rate_history(loan_id, effective_from, id)")
     }
 
+    private fun createLoanRateHistoryAuditTriggers(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_loan_rate_history_insert
+            AFTER INSERT ON loan_rate_history BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('LOAN_RATE', NEW.id, 'INSERT', NEW.effective_from,
+                    'loan_id=' || NEW.loan_id || '; annual_rate_percent=' || NEW.annual_rate_percent,
+                    NEW.created_at);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS loan_rate_history_no_update
+            BEFORE UPDATE ON loan_rate_history BEGIN
+                SELECT RAISE(ABORT, 'Loan rate history is append-only. Add a new dated rate.');
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS loan_rate_history_no_delete
+            BEFORE DELETE ON loan_rate_history BEGIN
+                SELECT RAISE(ABORT, 'Loan rate history is append-only.');
+            END
+        """.trimIndent())
+    }
     private fun createFinancialYearClosingsTable(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -297,11 +321,12 @@ class SocietyDatabase(context: Context) :
         }
         if (oldVersion < 9) {
             createLoanRateHistoryTable(db)
-            db.execSQL(\"\"\"
+            db.execSQL("""
                 INSERT OR IGNORE INTO loan_rate_history(loan_id, effective_from, annual_rate_percent, created_at)
                 SELECT id, sanction_date, annual_interest_rate, CAST(strftime('%s','now') AS INTEGER) * 1000
                 FROM loans
-            \"\"\".trimIndent())
+            """.trimIndent())
+                    createLoanRateHistoryAuditTriggers(db)
         }
     }
 
