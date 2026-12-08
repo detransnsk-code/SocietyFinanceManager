@@ -18,7 +18,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -46,6 +46,7 @@ class SocietyDatabase(context: Context) :
             """.trimIndent()
         )
         createLoansTable(db)
+        createLoanPaymentsTable(db)
     }
 
     private fun createLoansTable(db: SQLiteDatabase) {
@@ -69,6 +70,30 @@ class SocietyDatabase(context: Context) :
         )
     }
 
+    private fun createLoanPaymentsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS loan_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                loan_id INTEGER NOT NULL,
+                payment_date TEXT NOT NULL,
+                principal_paid_paise INTEGER NOT NULL,
+                interest_paid_paise INTEGER NOT NULL DEFAULT 0,
+                charges_paid_paise INTEGER NOT NULL DEFAULT 0,
+                reference TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (loan_id) REFERENCES loans(id) ON DELETE RESTRICT,
+                CHECK (principal_paid_paise >= 0),
+                CHECK (interest_paid_paise >= 0),
+                CHECK (charges_paid_paise >= 0),
+                CHECK (principal_paid_paise + interest_paid_paise + charges_paid_paise > 0)
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_loan_payments_loan_date ON loan_payments(loan_id, payment_date, id)")
+    }
+
     override fun onUpgrade(
         db: SQLiteDatabase,
         oldVersion: Int,
@@ -76,6 +101,9 @@ class SocietyDatabase(context: Context) :
     ) {
         if (oldVersion < 2) {
             createLoansTable(db)
+        }
+        if (oldVersion < 3) {
+            createLoanPaymentsTable(db)
         }
     }
 
