@@ -167,6 +167,8 @@ class SocietyDatabase(context: Context) :
             """.trimIndent()
         )
         db.execSQL("DROP TABLE salary_reconciliation_allocations_old")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_salary_recon_salary ON salary_reconciliation_allocations(salary_transaction_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_salary_recon_receipt ON salary_reconciliation_allocations(receipt_transaction_id)")
     }
 
     override fun onUpgrade(
