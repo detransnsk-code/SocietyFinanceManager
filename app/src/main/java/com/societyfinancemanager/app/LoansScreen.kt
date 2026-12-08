@@ -138,7 +138,17 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                                 )
                             }.getOrNull()
                             if (accruedInterestPreview != null) {
-                                Text((if (isMarathi) "मंजुरीपासून एकूण अंदाजे व्याज (भरलेले व्याज वजा करण्यापूर्वी): ₹" else "Estimated gross accrued interest since sanction (before subtracting interest paid): ₹") + BigDecimal.valueOf(accruedInterestPreview, 2).toPlainString())
+                                val interestPaidThroughToday = loanDb.getPayments(loan.id)
+                                    .filter { !LocalDate.parse(it.paymentDate).isAfter(LocalDate.now()) }
+                                    .fold(0L) { total, payment -> Math.addExact(total, payment.interestPaidPaise) }
+                                val estimatedUnpaidInterest = (accruedInterestPreview - interestPaidThroughToday).coerceAtLeast(0L)
+                                val estimatedPrepaidInterest = (interestPaidThroughToday - accruedInterestPreview).coerceAtLeast(0L)
+                                Text((if (isMarathi) "आजपर्यंत एकूण अंदाजे व्याज: ₹" else "Estimated gross accrued interest through today: ₹") + BigDecimal.valueOf(accruedInterestPreview, 2).toPlainString())
+                                Text((if (isMarathi) "आजपर्यंत भरलेले व्याज: ₹" else "Interest payments recorded through today: ₹") + BigDecimal.valueOf(interestPaidThroughToday, 2).toPlainString())
+                                Text((if (isMarathi) "अंदाजे बाकी व्याज: ₹" else "Estimated unpaid interest (not yet posted): ₹") + BigDecimal.valueOf(estimatedUnpaidInterest, 2).toPlainString())
+                                if (estimatedPrepaidInterest > 0L) {
+                                    Text((if (isMarathi) "अंदाजापेक्षा जास्त भरलेले व्याज: ₹" else "Interest paid above this estimate: ₹") + BigDecimal.valueOf(estimatedPrepaidInterest, 2).toPlainString())
+                                }
                             }
                             Text((if (isMarathi) "अंदाजे एका महिन्याचे व्याज: ₹" else "Estimated one-month interest: ₹") + BigDecimal.valueOf(estimatedMonthlyInterest, 2).toPlainString(), style = MaterialTheme.typography.bodySmall)
                             Text(if (isMarathi) "हा अंदाज आहे. प्रत्यक्ष व्याज सोसायटीच्या दैनंदिन शिल्लक व राउंडिंग नियमांनुसार बदलू शकते." else "Estimate only. Actual interest may differ under the society’s daily-balance and rounding rules.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
