@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 internal object ShareTransactionType {
     const val SALARY_DEDUCTION = "SALARY_DEDUCTION"
@@ -862,6 +864,12 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         if (uri != null) runCatching { exportReportsCsv(context, uri, csvRows) }
             .onFailure { Toast.makeText(context, "CSV export failed: ${it.message}", Toast.LENGTH_LONG).show() }
     }
+    val xlsxLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        if (uri != null) runCatching { exportReportsXlsx(context, uri, csvRows) }
+            .onFailure { Toast.makeText(context, "Excel export failed: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
 
     LazyColumn(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text(if (isMarathi) "आर्थिक अहवाल" else "Financial Reports", style = MaterialTheme.typography.headlineSmall) }
@@ -870,9 +878,14 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 Button(onClick = { pdfLauncher.launch("Society-Finance-Report-${LocalDate.now()}.pdf") }, modifier = Modifier.weight(1f)) {
                     Text(if (isMarathi) "PDF निर्यात" else "Export PDF")
                 }
-                Button(onClick = { csvLauncher.launch("Society-Finance-Report-${LocalDate.now()}.csv") }, modifier = Modifier.weight(1f)) {
-                    Text(if (isMarathi) "Excel CSV" else "Excel CSV")
+                Button(onClick = { xlsxLauncher.launch("Society-Finance-Report-${LocalDate.now()}.xlsx") }, modifier = Modifier.weight(1f)) {
+                    Text(if (isMarathi) "Excel XLSX" else "Excel XLSX")
                 }
+            }
+        }
+        item {
+            Button(onClick = { csvLauncher.launch("Society-Finance-Report-${LocalDate.now()}.csv") }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (isMarathi) "CSV निर्यात" else "Export CSV")
             }
         }
         item { CountTile(if (isMarathi) "नोंदणीकृत सोसायट्या" else "Registered societies", societies.size) }
@@ -964,6 +977,65 @@ private fun exportReportsCsv(context: Context, uri: Uri, rows: List<List<String>
                 "\"" + safe.replace("\"", "\"\"") + "\""
             })
             writer.write("\r\n")
+        }
+    }
+}
+
+
+/** Creates a standards-compliant, single-sheet XLSX workbook without external libraries. */
+private fun exportReportsXlsx(context: Context, uri: Uri, rows: List<List<String>>) {
+    fun xml(value: String): String = buildString {
+        value.forEach { ch ->
+            when (ch) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&apos;")
+                else -> if (ch == '\t' || ch == '\n' || ch == '\r' || ch.code >= 0x20) append(ch)
+            }
+        }
+    }
+    fun columnName(index: Int): String {
+        var n = index + 1
+        val result = StringBuilder()
+        while (n > 0) {
+            val remainder = (n - 1) % 26
+            result.insert(0, ('A'.code + remainder).toChar())
+            n = (n - 1) / 26
+        }
+        return result.toString()
+    }
+    val sheet = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
+        rows.forEachIndexed { rowIndex, row ->
+            val excelRow = rowIndex + 1
+            append("<row r=\"").append(excelRow).append("\">")
+            row.forEachIndexed { columnIndex, value ->
+                val ref = columnName(columnIndex) + excelRow
+                append("<c r=\"").append(ref).append("\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
+                append(xml(value))
+                append("</t></is></c>")
+            }
+            append("</row>")
+        }
+        append("</sheetData></worksheet>")
+    }
+    val output = context.contentResolver.openOutputStream(uri)
+        ?: throw IllegalStateException("Unable to open the selected Excel destination.")
+    output.use { stream ->
+        ZipOutputStream(stream).use { zip ->
+            fun entry(name: String, content: String) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(content.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            entry("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>""")
+            entry("_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""")
+            entry("xl/workbook.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Financial Report" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+            entry("xl/_rels/workbook.xml.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+            entry("xl/worksheets/sheet1.xml", sheet)
         }
     }
 }
