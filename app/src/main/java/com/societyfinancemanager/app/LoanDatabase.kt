@@ -114,6 +114,27 @@ class LoanDatabase(context: Context) {
         return result
     }
 
+    fun updateLoan(loan: Loan): Int {
+        require(loan.loanAccountNumber.isNotBlank())
+        require(loan.principalAmountPaise > 0)
+        require(loan.tenureMonths > 0)
+        require(loan.monthlyInstallmentPaise >= 0)
+
+        val values = ContentValues().apply {
+            put("society_id", loan.societyId)
+            put("loan_account_number", loan.loanAccountNumber.trim())
+            put("loan_type", loan.loanType.trim())
+            put("sanction_date", loan.sanctionDate)
+            put("principal_amount_paise", loan.principalAmountPaise)
+            put("annual_interest_rate", loan.annualInterestRate)
+            put("tenure_months", loan.tenureMonths)
+            put("monthly_installment_paise", loan.monthlyInstallmentPaise)
+            put("status", loan.status)
+        }
+
+        return database.update("loans", values, "id = ?", arrayOf(loan.id.toString()))
+    }
+
     fun updateLoanStatus(loanId: Long, status: String): Int {
         require(status == "ACTIVE" || status == "CLOSED")
 
