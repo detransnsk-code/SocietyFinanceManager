@@ -52,6 +52,7 @@ internal object ShareTransactionType {
     const val SHARE_DEPOSIT = "SHARE_DEPOSIT"
     const val SHARE_INTEREST = "SHARE_INTEREST"
     const val SHARE_WITHDRAWAL = "SHARE_WITHDRAWAL"
+    const val LOAN_SHARE_DEDUCTION = "LOAN_SHARE_DEDUCTION"
 
     val all = listOf(
         SALARY_DEDUCTION, MEMBERSHIP_RECEIPT, MEMBERSHIP_TO_SHARE,
@@ -65,6 +66,7 @@ internal object ShareTransactionType {
         SHARE_DEPOSIT -> if (marathi) "थेट भागभांडवल जमा" else "Direct share-capital deposit"
         SHARE_INTEREST -> if (marathi) "भागभांडवल व्याज जमा" else "Share interest credit"
         SHARE_WITHDRAWAL -> if (marathi) "भागभांडवलातून पैसे काढणे" else "Share-capital withdrawal"
+        LOAN_SHARE_DEDUCTION -> if (marathi) "कर्ज मंजुरीतून अनिवार्य १०% भागभांडवल" else "Compulsory 10% share from loan sanction"
         else -> type
     }
 }
@@ -209,7 +211,8 @@ internal class ShareLedgerDatabase(context: Context) {
                         }
                         shareBalance = Math.addExact(shareBalance, entry.amountPaise)
                     }
-                    ShareTransactionType.SHARE_DEPOSIT, ShareTransactionType.SHARE_INTEREST ->
+                    ShareTransactionType.SHARE_DEPOSIT, ShareTransactionType.SHARE_INTEREST,
+                    ShareTransactionType.LOAN_SHARE_DEDUCTION ->
                         shareBalance = Math.addExact(shareBalance, entry.amountPaise)
                     ShareTransactionType.SHARE_WITHDRAWAL -> {
                         shareBalance = Math.subtractExact(shareBalance, entry.amountPaise)
@@ -248,7 +251,8 @@ internal class ShareLedgerDatabase(context: Context) {
         val end = LocalDate.of(financialYearStart + 1, 4, 1)
         val entries = getTransactions(societyId).sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
         fun signedDelta(entry: ShareTransaction): Long? = when (entry.type) {
-            ShareTransactionType.MEMBERSHIP_TO_SHARE, ShareTransactionType.SHARE_DEPOSIT, ShareTransactionType.SHARE_INTEREST -> entry.amountPaise
+            ShareTransactionType.MEMBERSHIP_TO_SHARE, ShareTransactionType.SHARE_DEPOSIT,
+            ShareTransactionType.SHARE_INTEREST, ShareTransactionType.LOAN_SHARE_DEDUCTION -> entry.amountPaise
             ShareTransactionType.SHARE_WITHDRAWAL -> Math.negateExact(entry.amountPaise)
             else -> null
         }
@@ -388,6 +392,7 @@ internal class ShareLedgerDatabase(context: Context) {
         var transfers = 0L
         var deposits = 0L
         var interest = 0L
+        var loanShareDeductions = 0L
         var withdrawals = 0L
         db.rawQuery(
             "SELECT transaction_type, COALESCE(SUM(amount_paise),0) FROM share_transactions WHERE society_id = ? GROUP BY transaction_type",
@@ -400,6 +405,7 @@ internal class ShareLedgerDatabase(context: Context) {
                     ShareTransactionType.MEMBERSHIP_TO_SHARE -> transfers = cursor.getLong(1)
                     ShareTransactionType.SHARE_DEPOSIT -> deposits = cursor.getLong(1)
                     ShareTransactionType.SHARE_INTEREST -> interest = cursor.getLong(1)
+                    ShareTransactionType.LOAN_SHARE_DEDUCTION -> loanShareDeductions = cursor.getLong(1)
                     ShareTransactionType.SHARE_WITHDRAWAL -> withdrawals = cursor.getLong(1)
                 }
             }
@@ -410,7 +416,10 @@ internal class ShareLedgerDatabase(context: Context) {
         ).use { it.moveToFirst(); it.getLong(0) }
         require(reconciledSalary <= salary) { "Reconciliation ledger is inconsistent: matched salary amounts exceed recorded deductions." }
         val membershipBalance = Math.subtractExact(receipts, transfers)
-        val shareCapital = Math.subtractExact(Math.addExact(Math.addExact(deposits, transfers), interest), withdrawals)
+        val shareCapital = Math.subtractExact(
+            Math.addExact(Math.addExact(Math.addExact(deposits, transfers), interest), loanShareDeductions),
+            withdrawals
+        )
         require(membershipBalance >= 0L) { "Membership ledger is inconsistent: transfers exceed receipts." }
         require(shareCapital >= 0L) { "Share ledger is inconsistent: withdrawals exceed available share capital." }
         return ShareBalances(
