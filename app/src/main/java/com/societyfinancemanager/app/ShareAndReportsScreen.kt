@@ -617,9 +617,11 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     val loanDb = remember { LoanDatabase(context.applicationContext) }
     val societies = remember { mutableStateListOf<Society>() }
     val loans = remember { mutableStateListOf<Loan>() }
+    val auditEvents = remember { mutableStateListOf<AuditEvent>() }
     LaunchedEffect(Unit) {
         societies.clear(); societies.addAll(societyDb.getAllSocieties())
         loans.clear(); loans.addAll(loanDb.getAllLoans())
+        auditEvents.clear(); auditEvents.addAll(societyDb.getRecentAuditEvents(25))
     }
     val loanBalances = loans.map { loan -> loanDb.getLoanBalance(loan.id) }
     val totalPrincipal = loanBalances.fold(0L) { total, balance -> Math.addExact(total, balance.principalOutstandingPaise) }
@@ -651,6 +653,16 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                     Text((if (isMarathi) "सभासद निधी: ₹" else "Membership balance: ₹") + money(share.membershipBalancePaise))
                     Text((if (isMarathi) "भागभांडवल: ₹" else "Share capital: ₹") + money(share.shareCapitalPaise))
                     Text((if (isMarathi) "न जुळलेली कपात: ₹" else "Unreconciled deductions: ₹") + money(share.unreconciledDeductionsPaise))
+                }
+            }
+        }
+        item { Text(if (isMarathi) "अलीकडील लेखापरीक्षण नोंदी" else "Recent audit trail", style = MaterialTheme.typography.titleMedium) }
+        items(auditEvents, key = { it.id }) { event ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("${event.entityType} #${event.entityId} • ${event.action}", style = MaterialTheme.typography.titleSmall)
+                    Text(event.eventDate, style = MaterialTheme.typography.bodySmall)
+                    Text(event.details, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
