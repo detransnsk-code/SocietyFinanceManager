@@ -8,10 +8,12 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,6 +49,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
@@ -87,10 +91,16 @@ private fun SocietyFinanceApp() {
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        if (isMarathi) "सोसायटी फायनान्स मॅनेजर"
-                        else "Society Finance Manager"
-                    )
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(R.drawable.finance_manager_logo),
+                            contentDescription = "Finance Manager logo",
+                            modifier = Modifier.height(36.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isMarathi) "सोसायटी फायनान्स मॅनेजर" else "Finance Manager")
+                    }
                 },
                 actions = {
                     TextButton(onClick = { isMarathi = !isMarathi }) {
@@ -201,6 +211,33 @@ private fun DashboardScreen(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 16.dp),
+                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.finance_manager_logo),
+                        contentDescription = "BSNL Telecom Cooperative Society Finance Manager logo",
+                        modifier = Modifier.height(116.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("BSNL Telecom Cooperative Society", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("Finance Manager", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        if (isMarathi) "कर्ज • भागभांडवल • अहवाल" else "Track Loans • Manage Payments • View Reports",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
         item {
             Text(
                 text = if (isMarathi) "आपल्या आर्थिक नोंदींचा आढावा" else "Your financial overview",
