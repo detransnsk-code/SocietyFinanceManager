@@ -112,7 +112,11 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                             Text(societyName, style = MaterialTheme.typography.titleMedium)
                             Text((if (isMarathi) "खाते: " else "Account: ") + loan.loanAccountNumber)
                             Text((if (isMarathi) "प्रकार: " else "Type: ") + loan.loanType)
-                            Text((if (isMarathi) "मूळ रक्कम: ₹" else "Principal: ₹") + BigDecimal.valueOf(loan.principalAmountPaise, 2).toPlainString())
+                            Text((if (isMarathi) "मंजूर मूळ रक्कम: ₹" else "Sanctioned principal: ₹") + BigDecimal.valueOf(loan.principalAmountPaise, 2).toPlainString())
+                            loanDb.getLoanShareDeductionPaise(loan.id)?.let { deduction ->
+                                Text((if (isMarathi) "भागभांडवलासाठी १०% कपात: ₹" else "10% compulsory share deduction: ₹") + BigDecimal.valueOf(deduction, 2).toPlainString())
+                                Text((if (isMarathi) "प्रत्यक्ष मिळालेली निव्वळ रक्कम: ₹" else "Net amount disbursed to you: ₹") + BigDecimal.valueOf(Math.subtractExact(loan.principalAmountPaise, deduction), 2).toPlainString())
+                            }
                             Text((if (isMarathi) "व्याजदर: " else "Interest: ") + currentRate + "%")
                             Text((if (isMarathi) "कालावधी: " else "Tenure: ") + loan.tenureMonths + " months")
                             Text((if (isMarathi) "मासिक हप्ता: ₹" else "Monthly instalment: ₹") + BigDecimal.valueOf(loan.monthlyInstallmentPaise, 2).toPlainString())
@@ -207,7 +211,15 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                     OutlinedTextField(account, { account = it }, label = { Text(if (isMarathi) "कर्ज खाते क्रमांक" else "Loan account number") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(type, { type = it }, label = { Text(if (isMarathi) "कर्ज प्रकार" else "Loan type") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(date, { date = it }, label = { Text(if (isMarathi) "मंजुरी दिनांक (YYYY-MM-DD)" else "Sanction date (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(principal, { principal = it }, label = { Text(if (isMarathi) "मूळ रक्कम (₹)" else "Principal amount (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(principal, { principal = it }, label = { Text(if (isMarathi) "मंजूर मूळ रक्कम (₹)" else "Sanctioned principal (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    val previewPrincipalPaise = runCatching {
+                        BigDecimal(principal.trim()).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+                    }.getOrNull()
+                    if (editing == null && previewPrincipalPaise != null && previewPrincipalPaise > 0L) {
+                        val previewDeduction = LoanShareDeductionCalculator.calculateShareDeductionPaise(previewPrincipalPaise)
+                        Text((if (isMarathi) "भागभांडवलासाठी अनिवार्य १०%: ₹" else "Compulsory 10% diverted to shares: ₹") + BigDecimal.valueOf(previewDeduction, 2).toPlainString())
+                        Text((if (isMarathi) "तुम्हाला मिळणारी निव्वळ रक्कम: ₹" else "Net amount you receive: ₹") + BigDecimal.valueOf(Math.subtractExact(previewPrincipalPaise, previewDeduction), 2).toPlainString())
+                    }
                     OutlinedTextField(rate, { rate = it }, label = { Text(if (isMarathi) "वार्षिक व्याजदर (%)" else "Annual interest rate (%)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(months, { months = it }, label = { Text(if (isMarathi) "कालावधी (महिने)" else "Tenure (months)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(emi, { emi = it }, label = { Text(if (isMarathi) "मासिक हप्ता (₹)" else "Monthly instalment (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
