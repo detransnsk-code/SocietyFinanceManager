@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -284,7 +285,7 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             confirmButton = {
                 Button(onClick = {
                     try {
-                        val society = selectedSociety ?: error("Select a society.")
+                        val society = selectedSociety ?: throw IllegalArgumentException("Select a society.")
                         val paise = BigDecimal(amount.trim()).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
                         ledger.addTransaction(society.id, LocalDate.parse(date.trim()).toString(), type, paise, reference, notes)
                         refresh()
@@ -307,6 +308,16 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         AlertDialog(onDismissRequest = { showTypePicker = false }, title = { Text(if (isMarathi) "व्यवहार प्रकार निवडा" else "Choose transaction type") },
             text = { Column { ShareTransactionType.all.forEach { t -> TextButton(onClick = { type = t; showTypePicker = false }, modifier = Modifier.fillMaxWidth()) { Text(ShareTransactionType.label(t, isMarathi)) } } } },
             confirmButton = { TextButton(onClick = { showTypePicker = false }) { Text(if (isMarathi) "बंद" else "Close") } })
+    }
+}
+
+@Composable
+private fun CountTile(title: String, count: Int) {
+    Card(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, modifier = Modifier.weight(1f))
+            Text(count.toString(), style = MaterialTheme.typography.titleSmall)
+        }
     }
 }
 
@@ -344,7 +355,7 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
 
     LazyColumn(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text(if (isMarathi) "आर्थिक अहवाल" else "Financial Reports", style = MaterialTheme.typography.headlineSmall) }
-        item { SummaryTile(if (isMarathi) "नोंदणीकृत सोसायट्या" else "Registered societies", societies.size.toLong() * 100L) }
+        item { CountTile(if (isMarathi) "नोंदणीकृत सोसायट्या" else "Registered societies", societies.size) }
         item { SummaryTile(if (isMarathi) "एकूण कर्जाची मूळ बाकी" else "Total outstanding loan principal", totalPrincipal) }
         item { SummaryTile(if (isMarathi) "एकूण नोंदवलेले कर्ज भरणे" else "Total recorded loan payments", totalLoanPayments) }
         item { SummaryTile(if (isMarathi) "सभासद निधी शिल्लक" else "Membership balance", totalMembership) }
