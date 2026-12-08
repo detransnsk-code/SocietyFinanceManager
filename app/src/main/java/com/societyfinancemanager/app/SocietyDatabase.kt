@@ -20,7 +20,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 10
+        private const val DATABASE_VERSION = 11
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -56,6 +56,7 @@ class SocietyDatabase(context: Context) :
         createAuditLogAndTriggers(db)
         createLoanRateHistoryAuditTriggers(db)
         createSocietyShareInterestTables(db)
+        createCoreRecordAuditTriggers(db)
     }
 
     private fun createLoansTable(db: SQLiteDatabase) {
@@ -357,6 +358,63 @@ class SocietyDatabase(context: Context) :
         }
     }
 
+    private fun createCoreRecordAuditTriggers(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_society_insert
+            AFTER INSERT ON societies BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('SOCIETY', NEW.id, 'INSERT', '', 'name=' || NEW.name ||
+                    '; registration=' || NEW.registration_number, NEW.created_at);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_society_update
+            AFTER UPDATE ON societies BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('SOCIETY', NEW.id, 'UPDATE', '',
+                    'name=' || OLD.name || ' -> ' || NEW.name ||
+                    '; registration=' || OLD.registration_number || ' -> ' || NEW.registration_number,
+                    CAST(strftime('%s','now') AS INTEGER) * 1000);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_society_delete
+            AFTER DELETE ON societies BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('SOCIETY', OLD.id, 'DELETE', '', 'name=' || OLD.name,
+                    CAST(strftime('%s','now') AS INTEGER) * 1000);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_loan_insert
+            AFTER INSERT ON loans BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('LOAN', NEW.id, 'INSERT', NEW.sanction_date,
+                    'society_id=' || NEW.society_id || '; principal_paise=' || NEW.principal_amount_paise ||
+                    '; rate=' || NEW.annual_interest_rate, CAST(strftime('%s','now') AS INTEGER) * 1000);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_loan_update
+            AFTER UPDATE ON loans BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('LOAN', NEW.id, 'UPDATE', NEW.sanction_date,
+                    'status=' || OLD.status || ' -> ' || NEW.status ||
+                    '; account=' || OLD.loan_account_number || ' -> ' || NEW.loan_account_number,
+                    CAST(strftime('%s','now') AS INTEGER) * 1000);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_loan_delete
+            AFTER DELETE ON loans BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('LOAN', OLD.id, 'DELETE', OLD.sanction_date,
+                    'society_id=' || OLD.society_id || '; principal_paise=' || OLD.principal_amount_paise,
+                    CAST(strftime('%s','now') AS INTEGER) * 1000);
+            END
+        """.trimIndent())
+    }
+
     override fun onUpgrade(
         db: SQLiteDatabase,
         oldVersion: Int,
@@ -393,6 +451,9 @@ class SocietyDatabase(context: Context) :
         }
         if (oldVersion < 10) {
             createSocietyShareInterestTables(db)
+        }
+        if (oldVersion < 11) {
+            createCoreRecordAuditTriggers(db)
         }
     }
 
