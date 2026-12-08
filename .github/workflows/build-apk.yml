@@ -54,8 +54,10 @@ jobs:
             echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "RELEASE_ARTIFACT_NAME=Society-Finance-Manager-signed-release-apk" >> "$GITHUB_ENV"
           else
             echo "No release keystore configured; release APK will be unsigned."
+            echo "RELEASE_ARTIFACT_NAME=Society-Finance-Manager-unsigned-release-apk" >> "$GITHUB_ENV"
           fi
 
       - name: Build release APK
@@ -64,7 +66,7 @@ jobs:
       - name: Upload release APK to GitHub
         uses: actions/upload-artifact@v4
         with:
-          name: Society-Finance-Manager-release-apk
+          name: ${{ env.RELEASE_ARTIFACT_NAME }}
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
