@@ -59,7 +59,70 @@ class LoanDatabase(context: Context) {
             put("status", loan.status)
         }
 
-        return database.insertOrThrow("loans", null, values)
+        database.beginTransaction()
+        try {
+            val loanId = database.insertOrThrow("loans", null, values)
+            val rateValues = ContentValues().apply {
+                put("loan_id", loanId)
+                put("effective_from", loan.sanctionDate)
+                put("annual_rate_percent", loan.annualInterestRate)
+                put("created_at", System.currentTimeMillis())
+            }
+            database.insertOrThrow("loan_rate_history", null, rateValues)
+            database.setTransactionSuccessful()
+            return loanId
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    fun addLoanRateChange(loanId: Long, effectiveFrom: String, annualRatePercent: String): Long {
+        val effectiveDate = java.time.LocalDate.parse(effectiveFrom)
+        val parsedRate = java.math.BigDecimal(annualRatePercent.trim())
+        require(parsedRate >= java.math.BigDecimal.ZERO && parsedRate <= java.math.BigDecimal("100")) {
+            "Annual interest rate must be between 0 and 100."
+        }
+        val sanctionDate = database.rawQuery(
+            "SELECT sanction_date FROM loans WHERE id = ?",
+            arrayOf(loanId.toString())
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Loan not found." }
+            java.time.LocalDate.parse(cursor.getString(0))
+        }
+        require(!effectiveDate.isBefore(sanctionDate)) { "Rate effective date cannot be before the loan sanction date." }
+        val latestRateDate = database.rawQuery(
+            "SELECT MAX(effective_from) FROM loan_rate_history WHERE loan_id = ?",
+            arrayOf(loanId.toString())
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        require(latestRateDate == null || effectiveFrom > latestRateDate) {
+            "Add rate changes in date order. Existing rate history is append-only."
+        }
+        val values = ContentValues().apply {
+            put("loan_id", loanId)
+            put("effective_from", effectiveFrom)
+            put("annual_rate_percent", parsedRate.stripTrailingZeros().toPlainString())
+            put("created_at", System.currentTimeMillis())
+        }
+        return database.insertOrThrow("loan_rate_history", null, values)
+    }
+
+    fun getLoanRateHistory(loanId: Long): List<ShareInterestRate> {
+        val result = mutableListOf<ShareInterestRate>()
+        database.query(
+            "loan_rate_history",
+            arrayOf("effective_from", "annual_rate_percent"),
+            "loan_id = ?",
+            arrayOf(loanId.toString()),
+            null, null, "effective_from ASC, id ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(ShareInterestRate(
+                    java.time.LocalDate.parse(cursor.getString(0)),
+                    cursor.getString(1)
+                ))
+            }
+        }
+        return result
     }
 
     fun getLoansForSociety(societyId: Long): List<Loan> {
