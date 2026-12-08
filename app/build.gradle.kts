@@ -11,8 +11,8 @@ android {
         applicationId = "com.societyfinancemanager.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 78
-        versionName = "0.78.0"
+        versionCode = 79
+        versionName = "0.79.0"
     }
 
     signingConfigs {
