@@ -326,7 +326,7 @@ class SocietyDatabase(context: Context) :
                 SELECT id, sanction_date, annual_interest_rate, CAST(strftime('%s','now') AS INTEGER) * 1000
                 FROM loans
             """.trimIndent())
-                    createLoanRateHistoryAuditTriggers(db)
+            createLoanRateHistoryAuditTriggers(db)
         }
     }
 
