@@ -268,30 +268,31 @@ internal class ShareLedgerDatabase(context: Context) {
 
     fun postShareInterest(societyId: Long, financialYearStart: Int): Long {
         require(financialYearStart in 1900..9998) { "Enter a valid financial-year start year." }
-        val end = LocalDate.of(financialYearStart + 1, 4, 1)
-        require(!LocalDate.now().isBefore(end.minusDays(1))) { "Share interest can only be posted after the financial year has ended." }
+        val closingDate = LocalDate.of(financialYearStart + 1, 3, 31)
+        require(!LocalDate.now().isBefore(closingDate)) { "Share interest can only be posted after the financial year has ended." }
         val preview = getShareInterestPreview(societyId, financialYearStart)
         val total = preview.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
         db.beginTransaction()
         try {
             require(!isShareInterestPosted(societyId, financialYearStart)) { "Share interest has already been posted for this financial year." }
-            preview.filter { it.interestPaise > 0L }.forEach { month ->
-                val date = month.month.atEndOfMonth().toString()
-                validateChronologicalLedger(societyId, date, ShareTransactionType.SHARE_INTEREST, month.interestPaise)
+            if (total > 0L) {
+                val date = closingDate.toString()
+                validateChronologicalLedger(societyId, date, ShareTransactionType.SHARE_INTEREST, total)
+                val rateSummary = preview.map { it.annualRatePercent }.distinct().joinToString(", ")
                 val values = ContentValues().apply {
                     put("society_id", societyId); put("transaction_date", date)
                     put("transaction_type", ShareTransactionType.SHARE_INTEREST)
-                    put("amount_paise", month.interestPaise)
-                    put("reference", "FY $financialYearStart-\${(financialYearStart + 1).toString().takeLast(2)} share interest")
-                    put("notes", "Calculated using monthly closing share balance; annual rate ${month.annualRatePercent}%; posted from confirmed app preview.")
+                    put("amount_paise", total)
+                    put("reference", "FY $financialYearStart-${(financialYearStart + 1).toString().takeLast(2)} share interest")
+                    put("notes", "Annual credit calculated from monthly closing balances; annual rates used (%): $rateSummary.")
                     put("created_at", System.currentTimeMillis())
                 }
                 db.insertOrThrow("share_transactions", null, values)
             }
             val posting = ContentValues().apply {
                 put("society_id", societyId); put("financial_year_start", financialYearStart)
-                put("financial_year_end_exclusive", end.toString()); put("total_interest_paise", total)
-                put("posted_at", System.currentTimeMillis())
+                put("financial_year_end_exclusive", LocalDate.of(financialYearStart + 1, 4, 1).toString())
+                put("total_interest_paise", total); put("posted_at", System.currentTimeMillis())
             }
             db.insertOrThrow("share_interest_postings", null, posting)
             db.setTransactionSuccessful()
