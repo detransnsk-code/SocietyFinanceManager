@@ -13,6 +13,8 @@ data class Society(
     val address: String
 )
 
+data class AuditEvent(val id: Long, val entityType: String, val entityId: Long, val action: String, val eventDate: String, val details: String, val createdAt: Long)
+
 class SocietyDatabase(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
@@ -275,6 +277,27 @@ class SocietyDatabase(context: Context) :
         if (oldVersion < 8) {
             createAuditLogAndTriggers(db)
         }
+    }
+
+    fun getRecentAuditEvents(limit: Int = 50): List<AuditEvent> {
+        require(limit in 1..500)
+        val events = mutableListOf<AuditEvent>()
+        readableDatabase.query(
+            "audit_log",
+            arrayOf("id", "entity_type", "entity_id", "action", "event_date", "details", "created_at"),
+            null, null, null, null, "created_at DESC, id DESC", limit.toString()
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                events.add(
+                    AuditEvent(
+                        cursor.getLong(0), cursor.getString(1), cursor.getLong(2),
+                        cursor.getString(3), cursor.getString(4), cursor.getString(5),
+                        cursor.getLong(6)
+                    )
+                )
+            }
+        }
+        return events
     }
 
     fun addSociety(
