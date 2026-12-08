@@ -20,7 +20,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 11
+        private const val DATABASE_VERSION = 12
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -116,12 +116,15 @@ class SocietyDatabase(context: Context) :
                 reference TEXT NOT NULL DEFAULT '',
                 notes TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
+                source_loan_id INTEGER,
                 FOREIGN KEY (society_id) REFERENCES $TABLE_SOCIETIES($COLUMN_ID)
-                    ON DELETE RESTRICT
+                    ON DELETE RESTRICT,
+                FOREIGN KEY (source_loan_id) REFERENCES loans(id) ON DELETE RESTRICT
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_share_transactions_society_date ON share_transactions(society_id, transaction_date, id)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_share_transactions_source_loan ON share_transactions(source_loan_id) WHERE source_loan_id IS NOT NULL")
     }
 
     private fun createLoanRateHistoryTable(db: SQLiteDatabase) {
@@ -454,6 +457,10 @@ class SocietyDatabase(context: Context) :
         }
         if (oldVersion < 11) {
             createCoreRecordAuditTriggers(db)
+        }
+        if (oldVersion < 12) {
+            db.execSQL("ALTER TABLE share_transactions ADD COLUMN source_loan_id INTEGER REFERENCES loans(id) ON DELETE RESTRICT")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_share_transactions_source_loan ON share_transactions(source_loan_id) WHERE source_loan_id IS NOT NULL")
         }
     }
 
