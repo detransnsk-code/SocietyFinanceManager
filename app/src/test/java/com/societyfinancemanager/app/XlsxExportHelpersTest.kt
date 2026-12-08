@@ -11,8 +11,8 @@ class XlsxExportHelpersTest {
 
     @Test
     fun xmlEscapeRemovesCharactersForbiddenByXml10() {
-        assertEquals("ab", xlsxXmlEscape("ab"))
-        assertEquals("ok", xlsxXmlEscape("o￾k"))
+        assertEquals("ab", xlsxXmlEscape(String(charArrayOf('a', 1.toChar(), 'b'))))
+        assertEquals("ok", xlsxXmlEscape(String(charArrayOf('o', 0xFFFE.toChar(), 'k'))))
     }
 
     @Test
