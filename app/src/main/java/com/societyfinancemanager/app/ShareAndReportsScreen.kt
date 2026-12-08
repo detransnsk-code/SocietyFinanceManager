@@ -1,6 +1,13 @@
 package com.societyfinancemanager.app
 
 import android.content.ContentValues
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.widget.Toast
+import java.io.OutputStreamWriter
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.foundation.layout.Arrangement
@@ -633,8 +640,64 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     val totalShareCapital = allShareBalances.fold(0L) { total, pair -> Math.addExact(total, pair.second.shareCapitalPaise) }
     val totalUnreconciled = allShareBalances.fold(0L) { total, pair -> Math.addExact(total, pair.second.unreconciledDeductionsPaise) }
 
+    val reportLines = buildList {
+        add("Society Finance Manager — Financial Report")
+        add("Generated: ${LocalDate.now()}")
+        add("Registered societies: ${societies.size}")
+        add("Outstanding loan principal: INR ${money(totalPrincipal)}")
+        add("Recorded loan payments: INR ${money(totalLoanPayments)}")
+        add("Membership balance: INR ${money(totalMembership)}")
+        add("Share capital: INR ${money(totalShareCapital)}")
+        add("Unreconciled salary deductions: INR ${money(totalUnreconciled)}")
+        add("")
+        add("Society-wise summary")
+        allShareBalances.forEach { (society, share) ->
+            add("${society.name} | loan principal INR ${money(loans.filter { it.societyId == society.id }.fold(0L) { sum, loan -> Math.addExact(sum, loanDb.getLoanBalance(loan.id).principalOutstandingPaise) })} | membership INR ${money(share.membershipBalancePaise)} | share capital INR ${money(share.shareCapitalPaise)} | unreconciled deductions INR ${money(share.unreconciledDeductionsPaise)}")
+        }
+        add("")
+        add("Recent audit trail")
+        auditEvents.forEach { add("${it.eventDate} | ${it.entityType} #${it.entityId} | ${it.action} | ${it.details}") }
+        add("")
+        add("Disclaimer: This report reflects records entered in the app and is not an audited statement.")
+    }
+    val csvRows = buildList {
+        add(listOf("Report section", "Name / Date", "Type / Details", "Amount / Value"))
+        add(listOf("Summary", "Registered societies", "", societies.size.toString()))
+        add(listOf("Summary", "Outstanding loan principal (INR)", "", money(totalPrincipal)))
+        add(listOf("Summary", "Recorded loan payments (INR)", "", money(totalLoanPayments)))
+        add(listOf("Summary", "Membership balance (INR)", "", money(totalMembership)))
+        add(listOf("Summary", "Share capital (INR)", "", money(totalShareCapital)))
+        add(listOf("Summary", "Unreconciled salary deductions (INR)", "", money(totalUnreconciled)))
+        allShareBalances.forEach { (society, share) ->
+            val principal = loans.filter { it.societyId == society.id }.fold(0L) { sum, loan -> Math.addExact(sum, loanDb.getLoanBalance(loan.id).principalOutstandingPaise) }
+            add(listOf("Society", society.name, "Loan principal (INR)", money(principal)))
+            add(listOf("Society", society.name, "Membership balance (INR)", money(share.membershipBalancePaise)))
+            add(listOf("Society", society.name, "Share capital (INR)", money(share.shareCapitalPaise)))
+            add(listOf("Society", society.name, "Unreconciled deductions (INR)", money(share.unreconciledDeductionsPaise)))
+        }
+        auditEvents.forEach { add(listOf("Audit", it.eventDate, "${it.entityType} #${it.entityId} ${it.action}", it.details)) }
+    }
+    val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) runCatching { exportReportsPdf(context, uri, reportLines) }
+            .onFailure { Toast.makeText(context, "PDF export failed: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) runCatching { exportReportsCsv(context, uri, csvRows) }
+            .onFailure { Toast.makeText(context, "CSV export failed: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
+
     LazyColumn(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text(if (isMarathi) "आर्थिक अहवाल" else "Financial Reports", style = MaterialTheme.typography.headlineSmall) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { pdfLauncher.launch("Society-Finance-Report-${LocalDate.now()}.pdf") }, modifier = Modifier.weight(1f)) {
+                    Text(if (isMarathi) "PDF निर्यात" else "Export PDF")
+                }
+                Button(onClick = { csvLauncher.launch("Society-Finance-Report-${LocalDate.now()}.csv") }, modifier = Modifier.weight(1f)) {
+                    Text(if (isMarathi) "Excel CSV" else "Excel CSV")
+                }
+            }
+        }
         item { CountTile(if (isMarathi) "नोंदणीकृत सोसायट्या" else "Registered societies", societies.size) }
         item { SummaryTile(if (isMarathi) "एकूण कर्जाची मूळ बाकी" else "Total outstanding loan principal", totalPrincipal) }
         item { SummaryTile(if (isMarathi) "एकूण नोंदवलेले कर्ज भरणे" else "Total recorded loan payments", totalLoanPayments) }
@@ -672,6 +735,58 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+
+private fun exportReportsPdf(context: Context, uri: Uri, lines: List<String>) {
+    val document = PdfDocument()
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK
+        textSize = 10f
+    }
+    val pageWidth = 595
+    val pageHeight = 842
+    val left = 40f
+    val lineHeight = 16f
+    var pageNumber = 1
+    var page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+    var y = 48f
+    try {
+        lines.forEach { raw ->
+            val wrapped = if (raw.isBlank()) listOf("") else raw.chunked(92)
+            wrapped.forEach { line ->
+                if (y > pageHeight - 45f) {
+                    document.finishPage(page)
+                    pageNumber++
+                    page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+                    y = 48f
+                }
+                page.canvas.drawText(line, left, y, paint)
+                y += lineHeight
+            }
+        }
+        document.finishPage(page)
+        val output = context.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Unable to open the selected PDF destination.")
+        output.use { document.writeTo(it) }
+    } finally {
+        document.close()
+    }
+}
+
+private fun exportReportsCsv(context: Context, uri: Uri, rows: List<List<String>>) {
+    val output = context.contentResolver.openOutputStream(uri)
+        ?: throw IllegalStateException("Unable to open the selected CSV destination.")
+    OutputStreamWriter(output, Charsets.UTF_8).use { writer ->
+        writer.write("\uFEFF")
+        rows.forEach { row ->
+            writer.write(row.joinToString(",") { value ->
+                val safe = if (value.firstOrNull() in listOf('=', '+', '-', '@')) "'$value" else value
+                "\"" + safe.replace("\"", "\"\"") + "\""
+            })
+            writer.write("\r\n")
         }
     }
 }
