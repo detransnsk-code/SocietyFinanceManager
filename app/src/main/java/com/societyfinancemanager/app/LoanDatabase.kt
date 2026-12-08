@@ -108,6 +108,22 @@ class LoanDatabase(context: Context) {
         require(loan.tenureMonths > 0)
         require(loan.monthlyInstallmentPaise >= 0)
 
+        // The sanctioned principal is the opening balance for the payment ledger.
+        // Changing it after payments exist would silently rewrite historical balances.
+        database.rawQuery(
+            "SELECT principal_amount_paise FROM loans WHERE id = ?",
+            arrayOf(loan.id.toString())
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Loan not found." }
+            val hasPayments = database.rawQuery(
+                "SELECT 1 FROM loan_payments WHERE loan_id = ? LIMIT 1",
+                arrayOf(loan.id.toString())
+            ).use { it.moveToFirst() }
+            require(!hasPayments || cursor.getLong(0) == loan.principalAmountPaise) {
+                "Sanctioned principal cannot be changed after payments are recorded. Add a documented adjustment instead."
+            }
+        }
+
         val values = ContentValues().apply {
             put("society_id", loan.societyId)
             put("loan_account_number", loan.loanAccountNumber.trim())
