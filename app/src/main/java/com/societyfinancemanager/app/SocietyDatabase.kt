@@ -20,7 +20,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 9
+        private const val DATABASE_VERSION = 10
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -55,6 +55,7 @@ class SocietyDatabase(context: Context) :
         createSalaryReconciliationsTable(db)
         createAuditLogAndTriggers(db)
         createLoanRateHistoryAuditTriggers(db)
+        createSocietyShareInterestTables(db)
     }
 
     private fun createLoansTable(db: SQLiteDatabase) {
@@ -137,6 +138,68 @@ class SocietyDatabase(context: Context) :
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_loan_rate_history_loan_date ON loan_rate_history(loan_id, effective_from, id)")
+    }
+
+
+    private fun createSocietyShareInterestTables(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS society_share_rate_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id INTEGER NOT NULL,
+                effective_from TEXT NOT NULL,
+                annual_rate_percent TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE(society_id, effective_from),
+                FOREIGN KEY (society_id) REFERENCES $TABLE_SOCIETIES($COLUMN_ID) ON DELETE RESTRICT
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_society_share_rate_date ON society_share_rate_history(society_id, effective_from, id)")
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS share_interest_postings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id INTEGER NOT NULL,
+                financial_year_start INTEGER NOT NULL,
+                financial_year_end_exclusive TEXT NOT NULL,
+                total_interest_paise INTEGER NOT NULL CHECK(total_interest_paise >= 0),
+                posted_at INTEGER NOT NULL,
+                UNIQUE(society_id, financial_year_start),
+                FOREIGN KEY (society_id) REFERENCES $TABLE_SOCIETIES($COLUMN_ID) ON DELETE RESTRICT
+            )
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_society_share_rate_insert
+            AFTER INSERT ON society_share_rate_history BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('SHARE_RATE', NEW.id, 'INSERT', NEW.effective_from,
+                    'society_id=' || NEW.society_id || '; annual_rate_percent=' || NEW.annual_rate_percent,
+                    NEW.created_at);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS society_share_rate_no_update
+            BEFORE UPDATE ON society_share_rate_history BEGIN
+                SELECT RAISE(ABORT, 'Share-interest rate history is append-only. Add a new dated rate.');
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS society_share_rate_no_delete
+            BEFORE DELETE ON society_share_rate_history BEGIN
+                SELECT RAISE(ABORT, 'Share-interest rate history is append-only.');
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_share_interest_posting_insert
+            AFTER INSERT ON share_interest_postings BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('SHARE_INTEREST_POSTING', NEW.id, 'INSERT', NEW.financial_year_end_exclusive,
+                    'society_id=' || NEW.society_id || '; financial_year_start=' || NEW.financial_year_start ||
+                    '; total_interest_paise=' || NEW.total_interest_paise, NEW.posted_at);
+            END
+        """.trimIndent())
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS share_interest_postings_no_update BEFORE UPDATE ON share_interest_postings BEGIN
+            SELECT RAISE(ABORT, 'This posting is append-only.'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS share_interest_postings_no_delete BEFORE DELETE ON share_interest_postings BEGIN
+            SELECT RAISE(ABORT, 'This posting is append-only.'); END""")
     }
 
     private fun createLoanRateHistoryAuditTriggers(db: SQLiteDatabase) {
@@ -327,6 +390,9 @@ class SocietyDatabase(context: Context) :
                 FROM loans
             """.trimIndent())
             createLoanRateHistoryAuditTriggers(db)
+        }
+        if (oldVersion < 10) {
+            createSocietyShareInterestTables(db)
         }
     }
 
