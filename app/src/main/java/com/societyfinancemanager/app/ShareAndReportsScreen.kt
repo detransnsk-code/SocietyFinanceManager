@@ -263,6 +263,12 @@ internal class ShareLedgerDatabase(context: Context) {
         return MonthlyClosingBalanceShareInterestCalculator.calculate(start, end, changes, getShareInterestRateHistory(societyId), opening)
     }
 
+    fun isFinancialYearClosed(societyId: Long, financialYearStart: Int): Boolean =
+        db.rawQuery(
+            "SELECT 1 FROM financial_year_closings WHERE society_id = ? AND financial_year_start = ? LIMIT 1",
+            arrayOf(societyId.toString(), financialYearStart.toString())
+        ).use { it.moveToFirst() }
+
     fun isShareInterestPosted(societyId: Long, financialYearStart: Int): Boolean =
         db.rawQuery("SELECT 1 FROM share_interest_postings WHERE society_id = ? AND financial_year_start = ? LIMIT 1", arrayOf(societyId.toString(), financialYearStart.toString())).use { it.moveToFirst() }
 
@@ -273,6 +279,9 @@ internal class ShareLedgerDatabase(context: Context) {
         require(!LocalDate.now().isBefore(closingDate)) { "Share interest can only be posted after the financial year has ended." }
         db.beginTransaction()
         try {
+            require(isFinancialYearClosed(societyId, financialYearStart)) {
+                "Close this society's financial year first. The 31 March membership-to-share transfer must be included in the March closing balance before share interest is posted."
+            }
             require(!isShareInterestPosted(societyId, financialYearStart)) { "Share interest has already been posted for this financial year." }
             val preview = getShareInterestPreview(societyId, financialYearStart)
             val total = preview.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
@@ -623,6 +632,7 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         val societyId = selectedSociety?.id
         val history = societyId?.let { ledger.getShareInterestRateHistory(it) }.orEmpty()
         val alreadyPosted = year != null && societyId != null && ledger.isShareInterestPosted(societyId, year)
+        val yearClosed = year != null && societyId != null && ledger.isFinancialYearClosed(societyId, year)
         AlertDialog(
             onDismissRequest = { showShareInterestDialog = false },
             title = { Text(if (isMarathi) "भागभांडवल व्याज" else "Share-interest calculation and posting") },
@@ -661,13 +671,17 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                         val total = rows.fold(0L) { sum, row -> Math.addExact(sum, row.interestPaise) }
                         Text("Total interest: ₹${money(total)}", style = MaterialTheme.typography.titleMedium)
                     }
+                    if (!yearClosed && year != null) Text(
+                        "Close this society's financial year first. The 31 March membership-to-share transfer must be included in the March closing balance before interest is posted.",
+                        color = MaterialTheme.colorScheme.error
+                    )
                     if (alreadyPosted) Text("Interest has already been posted for this financial year. Duplicate posting is blocked.", color = MaterialTheme.colorScheme.error)
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                     Text("This workflow uses monthly closing share balance and the dated annual rates saved above. Confirm that this matches the society's rules. Posting creates dated ledger entries and cannot be edited or deleted.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
-                Button(enabled = shareInterestPreview != null && year != null && societyId != null && !alreadyPosted && !LocalDate.now().isBefore(LocalDate.of(year + 1, 3, 31)), onClick = {
+                Button(enabled = shareInterestPreview != null && year != null && societyId != null && yearClosed && !alreadyPosted && !LocalDate.now().isBefore(LocalDate.of(year + 1, 3, 31)), onClick = {
                     try {
                         val expectedTotal = shareInterestPreview!!.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
                         val total = ledger.postShareInterest(societyId!!, year!!, expectedTotal)
