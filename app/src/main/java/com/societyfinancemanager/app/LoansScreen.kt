@@ -113,6 +113,9 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                             Text(if (loan.status == "ACTIVE") "Active" else "Closed")
                             val balance = loanDb.getLoanBalance(loan.id)
                             Text((if (isMarathi) "बाकी मूळ रक्कम: ₹" else "Principal outstanding: ₹") + BigDecimal.valueOf(balance.principalOutstandingPaise, 2).toPlainString())
+                            val estimatedMonthlyInterest = LoanInterestCalculator.oneMonthInterestPaise(balance.principalOutstandingPaise, loan.annualInterestRate)
+                            Text((if (isMarathi) "अंदाजे एका महिन्याचे व्याज: ₹" else "Estimated one-month interest: ₹") + BigDecimal.valueOf(estimatedMonthlyInterest, 2).toPlainString(), style = MaterialTheme.typography.bodySmall)
+                            Text(if (isMarathi) "हा अंदाज आहे. प्रत्यक्ष व्याज सोसायटीच्या दैनंदिन शिल्लक व राउंडिंग नियमांनुसार बदलू शकते." else "Estimate only. Actual interest may differ under the society’s daily-balance and rounding rules.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = {
                                     paymentLoan = loan
