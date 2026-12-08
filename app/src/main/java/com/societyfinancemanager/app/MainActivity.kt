@@ -2,6 +2,7 @@
 package com.societyfinancemanager.app
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -542,9 +543,22 @@ private fun SocietiesScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        database.deleteSociety(society.id)
-                        refreshSocieties()
-                        deletingSociety = null
+                        try {
+                            database.deleteSociety(society.id)
+                            refreshSocieties()
+                            deletingSociety = null
+                        } catch (exception: Exception) {
+                            deletingSociety = null
+                            Toast.makeText(
+                                context,
+                                if (isMarathi) {
+                                    "या सोसायटीशी कर्ज जोडलेले असल्यामुळे हटवता येत नाही."
+                                } else {
+                                    "This society cannot be deleted because a loan is linked to it."
+                                },
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 ) {
                     Text(if (isMarathi) "हटवा" else "Delete")
