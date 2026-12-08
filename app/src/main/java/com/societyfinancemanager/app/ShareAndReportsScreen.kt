@@ -78,6 +78,8 @@ internal data class ShareBalances(
     val shareCapitalPaise: Long
 )
 
+internal data class ReconciliationCandidate(val transaction: ShareTransaction, val remainingPaise: Long)
+
 internal class ShareLedgerDatabase(context: Context) {
     private val helper = SocietyDatabase(context.applicationContext)
     private val db: SQLiteDatabase = helper.writableDatabase
@@ -209,6 +211,48 @@ internal class ShareLedgerDatabase(context: Context) {
                 }
             }
     }
+    fun getReconciliationCandidates(societyId: Long, type: String): List<ReconciliationCandidate> {
+        require(type == ShareTransactionType.SALARY_DEDUCTION || type == ShareTransactionType.MEMBERSHIP_RECEIPT)
+        return getTransactions(societyId).filter { it.type == type }.mapNotNull { entry ->
+            val remaining = getReconciliationRemaining(entry.id)
+            if (remaining > 0L) ReconciliationCandidate(entry, remaining) else null
+        }
+    }
+
+    private fun getReconciliationRemaining(transactionId: Long): Long {
+        val total = db.rawQuery("SELECT amount_paise FROM share_transactions WHERE id = ?", arrayOf(transactionId.toString())).use { cursor ->
+            require(cursor.moveToFirst()) { "Transaction not found." }; cursor.getLong(0)
+        }
+        val allocated = db.rawQuery("SELECT COALESCE(SUM(amount_paise),0) FROM salary_reconciliation_allocations WHERE salary_transaction_id = ? OR receipt_transaction_id = ?", arrayOf(transactionId.toString(), transactionId.toString())).use { cursor ->
+            cursor.moveToFirst(); cursor.getLong(0)
+        }
+        return Math.subtractExact(total, allocated)
+    }
+
+    fun reconcileSalaryDeduction(salaryTransactionId: Long, receiptTransactionId: Long, amountPaise: Long, reconciliationDate: String, notes: String) {
+        LocalDate.parse(reconciliationDate)
+        require(amountPaise > 0L) { "Reconciliation amount must be greater than zero." }
+        db.beginTransaction()
+        try {
+            val all = getTransactions()
+            val salary = all.firstOrNull { it.id == salaryTransactionId } ?: throw IllegalArgumentException("Salary deduction not found.")
+            val receipt = all.firstOrNull { it.id == receiptTransactionId } ?: throw IllegalArgumentException("Society receipt not found.")
+            require(salary.type == ShareTransactionType.SALARY_DEDUCTION) { "Select a salary deduction." }
+            require(receipt.type == ShareTransactionType.MEMBERSHIP_RECEIPT) { "Select an actual society receipt." }
+            require(salary.societyId == receipt.societyId) { "Both entries must belong to the same society." }
+            require(reconciliationDate >= salary.date && reconciliationDate >= receipt.date) { "Reconciliation date cannot precede either transaction." }
+            require(amountPaise <= getReconciliationRemaining(salaryTransactionId)) { "Amount exceeds the unreconciled salary deduction." }
+            require(amountPaise <= getReconciliationRemaining(receiptTransactionId)) { "Amount exceeds the unreconciled society receipt." }
+            val values = ContentValues().apply {
+                put("salary_transaction_id", salaryTransactionId); put("receipt_transaction_id", receiptTransactionId)
+                put("amount_paise", amountPaise); put("reconciliation_date", reconciliationDate)
+                put("notes", notes.trim()); put("created_at", System.currentTimeMillis())
+            }
+            db.insertOrThrow("salary_reconciliation_allocations", null, values)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     fun getTransactions(societyId: Long? = null): List<ShareTransaction> {
         val result = mutableListOf<ShareTransaction>()
         db.query(
@@ -256,15 +300,20 @@ internal class ShareLedgerDatabase(context: Context) {
                 }
             }
         }
+        val reconciledSalary = db.rawQuery(
+            "SELECT COALESCE(SUM(a.amount_paise),0) FROM salary_reconciliation_allocations a JOIN share_transactions s ON s.id = a.salary_transaction_id WHERE s.society_id = ?",
+            arrayOf(societyId.toString())
+        ).use { it.moveToFirst(); it.getLong(0) }
+        val membershipBalance = Math.subtractExact(receipts, transfers)
+        val shareCapital = Math.subtractExact(Math.addExact(Math.addExact(deposits, transfers), interest), withdrawals)
+        require(membershipBalance >= 0L) { "Membership ledger is inconsistent: transfers exceed receipts." }
+        require(shareCapital >= 0L) { "Share ledger is inconsistent: withdrawals exceed available share capital." }
         return ShareBalances(
             salaryDeductionsPaise = salary,
             actualReceiptsPaise = receipts,
-            membershipBalancePaise = (receipts - transfers).coerceAtLeast(0L),
-            unreconciledDeductionsPaise = (salary - receipts).coerceAtLeast(0L),
-            shareCapitalPaise = Math.subtractExact(
-                Math.addExact(Math.addExact(deposits, transfers), interest),
-                withdrawals
-            ).coerceAtLeast(0L)
+            membershipBalancePaise = membershipBalance,
+            unreconciledDeductionsPaise = Math.subtractExact(salary, reconciledSalary),
+            shareCapitalPaise = shareCapital
         )
     }
 
