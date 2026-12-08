@@ -157,63 +157,98 @@ private fun DashboardScreen(
     isMarathi: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val societyDatabase = remember { SocietyDatabase(context.applicationContext) }
+    val loanDatabase = remember { LoanDatabase(context.applicationContext) }
+    val shareLedger = remember { ShareLedgerDatabase(context.applicationContext) }
+
+    var societyCount by remember { mutableIntStateOf(0) }
+    var activeLoanCount by remember { mutableIntStateOf(0) }
+    var outstandingPrincipalPaise by remember { mutableStateOf(0L) }
+    var monthlyInstallmentsPaise by remember { mutableStateOf(0L) }
+    var shareCapitalPaise by remember { mutableStateOf(0L) }
+    var membershipBalancePaise by remember { mutableStateOf(0L) }
+    var isLoaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val societies = societyDatabase.getAllSocieties()
+        val loans = loanDatabase.getAllLoans()
+        societyCount = societies.size
+        val activeLoans = loans.filter { it.status == "ACTIVE" }
+        activeLoanCount = activeLoans.size
+        outstandingPrincipalPaise = loans.fold(0L) { total, loan ->
+            Math.addExact(total, loanDatabase.getLoanBalance(loan.id).principalOutstandingPaise)
+        }
+        monthlyInstallmentsPaise = activeLoans.fold(0L) { total, loan ->
+            Math.addExact(total, loan.monthlyInstallmentPaise)
+        }
+        val shareBalances = societies.map { shareLedger.getBalances(it.id) }
+        shareCapitalPaise = shareBalances.fold(0L) { total, balance ->
+            Math.addExact(total, balance.shareCapitalPaise)
+        }
+        membershipBalancePaise = shareBalances.fold(0L) { total, balance ->
+            Math.addExact(total, balance.membershipBalancePaise)
+        }
+        isLoaded = true
+    }
+
+    fun formatMoney(paise: Long): String =
+        java.math.BigDecimal.valueOf(paise, 2)
+            .setScale(2, java.math.RoundingMode.HALF_UP)
+            .toPlainString()
+
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Text(
-                text = if (isMarathi) {
-                    "आपल्या आर्थिक नोंदींचा आढावा"
-                } else {
-                    "Your financial overview"
-                },
+                text = if (isMarathi) "आपल्या आर्थिक नोंदींचा आढावा" else "Your financial overview",
                 style = MaterialTheme.typography.titleLarge
             )
-
             Spacer(Modifier.height(4.dp))
-
             Text(
-                text = if (isMarathi) {
-                    "ऑफलाइन सोसायटी व्यवस्थापन"
-                } else {
-                    "Offline society management"
-                },
+                text = if (isMarathi) "ऑफलाइन सोसायटी व्यवस्थापन" else "Offline society management",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-
         item {
             SummaryCard(
-                title = if (isMarathi) "एकूण कर्ज बाकी"
-                else "Total loan outstanding",
-                value = "₹0.00",
-                note = if (isMarathi) "नोंदी जोडल्यानंतर येथे दिसेल"
-                else "Will appear after you add records"
+                title = if (isMarathi) "एकूण कर्जाची मूळ बाकी" else "Total loan principal outstanding",
+                value = if (isLoaded) "₹${formatMoney(outstandingPrincipalPaise)}" else "—",
+                note = if (isLoaded) {
+                    if (isMarathi) "$activeLoanCount सक्रिय कर्जे" else "$activeLoanCount active loan(s)"
+                } else {
+                    if (isMarathi) "आर्थिक नोंदी लोड होत आहेत" else "Loading financial records"
+                }
             )
         }
-
         item {
             SummaryCard(
-                title = if (isMarathi) "भागभांडवल शिल्लक"
-                else "Share capital balance",
-                value = "₹0.00",
-                note = if (isMarathi) "प्रारंभिक नमुना मूल्य"
-                else "Initial sample value"
+                title = if (isMarathi) "भागभांडवल शिल्लक" else "Share capital balance",
+                value = if (isLoaded) "₹${formatMoney(shareCapitalPaise)}" else "—",
+                note = if (isMarathi) "नोंदवलेल्या व्यवहारांनुसार" else "Based on recorded share transactions"
             )
         }
-
         item {
             SummaryCard(
-                title = if (isMarathi) "या महिन्याची EMI"
-                else "This month's EMI",
-                value = "₹0.00",
-                note = if (isMarathi) "अद्याप कोणतेही कर्ज नोंदवलेले नाही"
-                else "No loans recorded yet"
+                title = if (isMarathi) "सभासद निधी शिल्लक" else "Membership balance",
+                value = if (isLoaded) "₹${formatMoney(membershipBalancePaise)}" else "—",
+                note = if (isMarathi) "प्रत्यक्ष सोसायटी जमा व हस्तांतरणानुसार" else "Actual society receipts less transfers"
             )
         }
-
+        item {
+            SummaryCard(
+                title = if (isMarathi) "सक्रिय कर्जांचा मासिक हप्ता" else "Monthly installments for active loans",
+                value = if (isLoaded) "₹${formatMoney(monthlyInstallmentsPaise)}" else "—",
+                note = if (isLoaded) {
+                    if (isMarathi) "एकूण सोसायट्या: $societyCount" else "Societies recorded: $societyCount"
+                } else {
+                    if (isMarathi) "आर्थिक नोंदी लोड होत आहेत" else "Loading financial records"
+                }
+            )
+        }
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -224,17 +259,15 @@ private fun DashboardScreen(
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
-                        if (isMarathi) "पुढील टप्पा" else "Next development step",
+                        if (isMarathi) "महत्त्वाची नोंद" else "Important note",
                         style = MaterialTheme.typography.titleMedium
                     )
-
                     Spacer(Modifier.height(6.dp))
-
                     Text(
                         if (isMarathi) {
-                            "सोसायटी नोंदणी आणि सुरक्षित डेटाबेसचा विकास सुरू आहे."
+                            "ही आकडेवारी अॅपमध्ये नोंदवलेल्या व्यवहारांवर आधारित आहे. व्याज, थकबाकी आणि सोसायटीचे अंतिम हिशेब स्वतंत्रपणे तपासा."
                         } else {
-                            "Society registration is now being connected to local storage."
+                            "Figures are based on transactions entered in the app. Verify interest, arrears and final society statements separately."
                         }
                     )
                 }
