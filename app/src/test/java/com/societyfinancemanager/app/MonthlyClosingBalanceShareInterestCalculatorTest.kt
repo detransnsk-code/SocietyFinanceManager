@@ -19,9 +19,9 @@ class MonthlyClosingBalanceShareInterestCalculatorTest {
         )
         assertEquals(2, result.size)
         assertEquals(1_000_000L, result[0].closingBalancePaise)
-        assertEquals(1_000L, result[0].interestPaise)
+        assertEquals(10_000L, result[0].interestPaise)
         assertEquals(1_500_000L, result[1].closingBalancePaise)
-        assertEquals(1_500L, result[1].interestPaise)
+        assertEquals(15_000L, result[1].interestPaise)
     }
 
     @Test
@@ -36,8 +36,8 @@ class MonthlyClosingBalanceShareInterestCalculatorTest {
             ),
             openingBalancePaise = 1_200_000L
         )
-        assertEquals(1_200L, result[0].interestPaise)
-        assertEquals(600L, result[1].interestPaise)
+        assertEquals(12_000L, result[0].interestPaise)
+        assertEquals(6_000L, result[1].interestPaise)
     }
 
     @Test
@@ -72,6 +72,6 @@ class MonthlyClosingBalanceShareInterestCalculatorTest {
             listOf(ShareBalanceChange(LocalDate.parse("2025-04-30"), 1_000_000L)),
             listOf(ShareInterestRate(LocalDate.parse("2025-04-01"), "12"))
         )
-        assertEquals(1_000L, result.single().interestPaise)
+        assertEquals(10_000L, result.single().interestPaise)
     }
 }
