@@ -20,38 +20,8 @@ data class Loan(
 
 class LoanDatabase(context: Context) {
 
-    private val database: SQLiteDatabase =
-        context.openOrCreateDatabase(
-            "society_manager.db",
-            Context.MODE_PRIVATE,
-            null
-        )
-
-    init {
-        createLoanTable()
-    }
-
-    private fun createLoanTable() {
-        database.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS loans (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                society_id INTEGER NOT NULL UNIQUE,
-                loan_account_number TEXT NOT NULL,
-                loan_type TEXT NOT NULL,
-                sanction_date TEXT NOT NULL,
-                principal_amount_paise INTEGER NOT NULL,
-                annual_interest_rate TEXT NOT NULL,
-                tenure_months INTEGER NOT NULL,
-                monthly_installment_paise INTEGER NOT NULL,
-                status TEXT NOT NULL DEFAULT 'ACTIVE',
-                FOREIGN KEY (society_id)
-                    REFERENCES societies(id)
-                    ON DELETE RESTRICT
-            )
-            """.trimIndent()
-        )
-    }
+    private val helper = SocietyDatabase(context.applicationContext)
+    private val database: SQLiteDatabase = helper.writableDatabase
 
     fun addLoan(loan: Loan): Long {
         require(loan.loanAccountNumber.isNotBlank())
@@ -151,7 +121,7 @@ class LoanDatabase(context: Context) {
     }
 
     fun closeDatabase() {
-        database.close()
+        helper.close()
     }
 
     private fun android.database.Cursor.toLoan(): Loan {
