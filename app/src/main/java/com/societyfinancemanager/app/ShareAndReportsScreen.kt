@@ -897,6 +897,7 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 Text(if (isMarathi) "CSV निर्यात" else "Export CSV")
             }
         }
+        item { BackupRestorePanel(isMarathi) }
         item { CountTile(if (isMarathi) "नोंदणीकृत सोसायट्या" else "Registered societies", societies.size) }
         item { SummaryTile(if (isMarathi) "एकूण कर्जाची मूळ बाकी" else "Total outstanding loan principal", totalPrincipal) }
         item { SummaryTile(if (isMarathi) "एकूण नोंदवलेले कर्ज भरणे" else "Total recorded loan payments", totalLoanPayments) }
