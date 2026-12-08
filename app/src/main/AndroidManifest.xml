@@ -1,7 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
         android:allowBackup="false"
-        android:label="Society Finance Manager"
+        android:label="BSNL Finance Manager"
+        android:icon="@drawable/finance_manager_logo"
+        android:roundIcon="@drawable/finance_manager_logo"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
