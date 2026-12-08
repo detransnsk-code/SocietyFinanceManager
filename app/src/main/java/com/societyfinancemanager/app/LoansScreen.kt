@@ -107,11 +107,13 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                     val societyName = societies.firstOrNull { it.id == loan.societyId }?.name ?: "Society"
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp)) {
+                            val rateHistory = loanDb.getLoanRateHistory(loan.id)
+                            val currentRate = rateHistory.lastOrNull { !it.effectiveFrom.isAfter(LocalDate.now()) }?.annualRatePercent ?: loan.annualInterestRate
                             Text(societyName, style = MaterialTheme.typography.titleMedium)
                             Text((if (isMarathi) "खाते: " else "Account: ") + loan.loanAccountNumber)
                             Text((if (isMarathi) "प्रकार: " else "Type: ") + loan.loanType)
                             Text((if (isMarathi) "मूळ रक्कम: ₹" else "Principal: ₹") + BigDecimal.valueOf(loan.principalAmountPaise, 2).toPlainString())
-                            Text((if (isMarathi) "व्याजदर: " else "Interest: ") + loan.annualInterestRate + "%")
+                            Text((if (isMarathi) "व्याजदर: " else "Interest: ") + currentRate + "%")
                             Text((if (isMarathi) "कालावधी: " else "Tenure: ") + loan.tenureMonths + " months")
                             Text((if (isMarathi) "मासिक हप्ता: ₹" else "Monthly instalment: ₹") + BigDecimal.valueOf(loan.monthlyInstallmentPaise, 2).toPlainString())
                             Text(if (loan.status == "ACTIVE") "Active" else "Closed")
@@ -124,7 +126,7 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                                     loan.principalAmountPaise,
                                     LocalDate.parse(loan.sanctionDate),
                                     todayExclusive,
-                                    loanDb.getLoanRateHistory(loan.id).map {
+                                    rateHistory.map {
                                         LoanInterestRateChange(it.effectiveFrom, it.annualRatePercent)
                                     },
                                     loanDb.getPayments(loan.id).mapNotNull { payment ->
@@ -136,7 +138,7 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                                 )
                             }.getOrNull()
                             if (accruedInterestPreview != null) {
-                                Text((if (isMarathi) "मंजुरीपासून अंदाजे जमा व्याज: ₹" else "Estimated accrued interest since sanction: ₹") + BigDecimal.valueOf(accruedInterestPreview, 2).toPlainString())
+                                Text((if (isMarathi) "मंजुरीपासून एकूण अंदाजे व्याज (भरलेले व्याज वजा करण्यापूर्वी): ₹" else "Estimated gross accrued interest since sanction (before subtracting interest paid): ₹") + BigDecimal.valueOf(accruedInterestPreview, 2).toPlainString())
                             }
                             Text((if (isMarathi) "अंदाजे एका महिन्याचे व्याज: ₹" else "Estimated one-month interest: ₹") + BigDecimal.valueOf(estimatedMonthlyInterest, 2).toPlainString(), style = MaterialTheme.typography.bodySmall)
                             Text(if (isMarathi) "हा अंदाज आहे. प्रत्यक्ष व्याज सोसायटीच्या दैनंदिन शिल्लक व राउंडिंग नियमांनुसार बदलू शकते." else "Estimate only. Actual interest may differ under the society’s daily-balance and rounding rules.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
