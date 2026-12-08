@@ -117,6 +117,7 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                             Text(if (loan.status == "ACTIVE") "Active" else "Closed")
                             val balance = loanDb.getLoanBalance(loan.id)
                             Text((if (isMarathi) "बाकी मूळ रक्कम: ₹" else "Principal outstanding: ₹") + BigDecimal.valueOf(balance.principalOutstandingPaise, 2).toPlainString())
+                            val estimatedMonthlyInterest = LoanInterestCalculator.oneMonthInterestPaise(balance.principalOutstandingPaise, loan.annualInterestRate)
                             val accruedInterestPreview = runCatching {
                                 val todayExclusive = LocalDate.now().plusDays(1)
                                 DailyLoanInterestCalculator.accruedInterestWithRateHistoryPaise(
