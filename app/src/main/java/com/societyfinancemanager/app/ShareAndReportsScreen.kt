@@ -335,6 +335,12 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     var showSocietyPicker by remember { mutableStateOf(false) }
     var showTypePicker by remember { mutableStateOf(false) }
     var showYearEndDialog by remember { mutableStateOf(false) }
+    var showReconciliationDialog by remember { mutableStateOf(false) }
+    var selectedSalaryId by remember { mutableStateOf<Long?>(null) }
+    var selectedReceiptId by remember { mutableStateOf<Long?>(null) }
+    var reconciliationAmount by remember { mutableStateOf("") }
+    var reconciliationDate by remember { mutableStateOf(LocalDate.now().toString()) }
+    var reconciliationNotes by remember { mutableStateOf("") }
     var financialYearStart by remember { mutableStateOf((if (LocalDate.now().monthValue >= 4) LocalDate.now().year else LocalDate.now().year - 1).toString()) }
     var type by remember { mutableStateOf(ShareTransactionType.SALARY_DEDUCTION) }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
@@ -387,6 +393,14 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 showYearEndDialog = true
             }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (isMarathi) "आर्थिक वर्ष बंद करा (३१ मार्च)" else "Close financial year (31 March)")
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                selectedSalaryId = null; selectedReceiptId = null
+                reconciliationAmount = ""; reconciliationDate = LocalDate.now().toString()
+                reconciliationNotes = ""; error = ""; showReconciliationDialog = true
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (isMarathi) "पगार कपात जुळवा" else "Reconcile salary deductions")
             }
             Spacer(Modifier.height(8.dp))
             Text(if (isMarathi) "व्यवहार इतिहास" else "Transaction history", style = MaterialTheme.typography.titleMedium)
@@ -489,6 +503,73 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             },
             dismissButton = {
                 TextButton(onClick = { showYearEndDialog = false }) {
+                    Text(if (isMarathi) "रद्द करा" else "Cancel")
+                }
+            }
+        )
+    }
+
+    if (showReconciliationDialog) {
+        val societyId = selectedSociety?.id
+        val salaryCandidates = societyId?.let { ledger.getReconciliationCandidates(it, ShareTransactionType.SALARY_DEDUCTION) }.orEmpty()
+        val receiptCandidates = societyId?.let { ledger.getReconciliationCandidates(it, ShareTransactionType.MEMBERSHIP_RECEIPT) }.orEmpty()
+        AlertDialog(
+            onDismissRequest = { showReconciliationDialog = false },
+            title = { Text(if (isMarathi) "पगार कपात व सोसायटी जमा जुळवा" else "Reconcile salary deduction and society receipt") },
+            text = {
+                Column(Modifier.height(460.dp).verticalScroll(rememberScrollState())) {
+                    Text(if (isMarathi) "पगार कपात निवडा" else "Select salary deduction")
+                    salaryCandidates.forEach { candidate ->
+                        TextButton(onClick = {
+                            selectedSalaryId = candidate.transaction.id
+                            val receipt = receiptCandidates.firstOrNull { it.transaction.id == selectedReceiptId }
+                            val maxAmount = minOf(candidate.remainingPaise, receipt?.remainingPaise ?: candidate.remainingPaise)
+                            reconciliationAmount = BigDecimal.valueOf(maxAmount, 2).toPlainString()
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text((if (selectedSalaryId == candidate.transaction.id) "✓ " else "") +
+                                candidate.transaction.date + " • ₹" + money(candidate.remainingPaise) + " remaining")
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(if (isMarathi) "प्रत्यक्ष पावती निवडा" else "Select actual society receipt")
+                    receiptCandidates.forEach { candidate ->
+                        TextButton(onClick = {
+                            selectedReceiptId = candidate.transaction.id
+                            val salary = salaryCandidates.firstOrNull { it.transaction.id == selectedSalaryId }
+                            val maxAmount = minOf(candidate.remainingPaise, salary?.remainingPaise ?: candidate.remainingPaise)
+                            reconciliationAmount = BigDecimal.valueOf(maxAmount, 2).toPlainString()
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text((if (selectedReceiptId == candidate.transaction.id) "✓ " else "") +
+                                candidate.transaction.date + " • ₹" + money(candidate.remainingPaise) + " remaining")
+                        }
+                    }
+                    OutlinedTextField(reconciliationAmount, { reconciliationAmount = it },
+                        label = { Text("Amount to reconcile (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(reconciliationDate, { reconciliationDate = it },
+                        label = { Text("Reconciliation date (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(reconciliationNotes, { reconciliationNotes = it },
+                        label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth())
+                    if (salaryCandidates.isEmpty() || receiptCandidates.isEmpty()) {
+                        Text("Outstanding salary deductions and actual society receipts are both required.")
+                    }
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                Button(enabled = selectedSalaryId != null && selectedReceiptId != null, onClick = {
+                    try {
+                        val paise = BigDecimal(reconciliationAmount.trim()).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+                        ledger.reconcileSalaryDeduction(selectedSalaryId!!, selectedReceiptId!!, paise,
+                            LocalDate.parse(reconciliationDate.trim()).toString(), reconciliationNotes)
+                        refresh()
+                        showReconciliationDialog = false
+                    } catch (e: Exception) {
+                        error = e.message ?: "Could not reconcile entries."
+                    }
+                }) { Text(if (isMarathi) "जुळवणी जतन करा" else "Save reconciliation") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReconciliationDialog = false }) {
                     Text(if (isMarathi) "रद्द करा" else "Cancel")
                 }
             }
