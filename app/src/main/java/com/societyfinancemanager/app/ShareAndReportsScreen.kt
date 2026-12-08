@@ -983,29 +983,39 @@ private fun exportReportsCsv(context: Context, uri: Uri, rows: List<List<String>
 
 
 /** Creates a standards-compliant, single-sheet XLSX workbook without external libraries. */
+internal fun xlsxXmlEscape(value: String): String = buildString {
+    var index = 0
+    while (index < value.length) {
+        val codePoint = value.codePointAt(index)
+        index += Character.charCount(codePoint)
+        val validXmlCharacter = codePoint == 0x9 || codePoint == 0xA || codePoint == 0xD ||
+            codePoint in 0x20..0xD7FF || codePoint in 0xE000..0xFFFD ||
+            codePoint in 0x10000..0x10FFFF
+        if (!validXmlCharacter) continue
+        when (codePoint) {
+            0x26 -> append("&amp;")
+            0x3C -> append("&lt;")
+            0x3E -> append("&gt;")
+            0x22 -> append("&quot;")
+            0x27 -> append("&apos;")
+            else -> appendCodePoint(codePoint)
+        }
+    }
+}
+
+internal fun xlsxColumnName(index: Int): String {
+    require(index >= 0) { "Column index cannot be negative." }
+    var n = index + 1
+    val result = StringBuilder()
+    while (n > 0) {
+        val remainder = (n - 1) % 26
+        result.insert(0, ('A'.code + remainder).toChar())
+        n = (n - 1) / 26
+    }
+    return result.toString()
+}
+
 private fun exportReportsXlsx(context: Context, uri: Uri, rows: List<List<String>>) {
-    fun xml(value: String): String = buildString {
-        value.forEach { ch ->
-            when (ch) {
-                '&' -> append("&amp;")
-                '<' -> append("&lt;")
-                '>' -> append("&gt;")
-                '"' -> append("&quot;")
-                '\'' -> append("&apos;")
-                else -> if (ch == '\t' || ch == '\n' || ch == '\r' || ch.code >= 0x20) append(ch)
-            }
-        }
-    }
-    fun columnName(index: Int): String {
-        var n = index + 1
-        val result = StringBuilder()
-        while (n > 0) {
-            val remainder = (n - 1) % 26
-            result.insert(0, ('A'.code + remainder).toChar())
-            n = (n - 1) / 26
-        }
-        return result.toString()
-    }
     val sheet = buildString {
         append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
         append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
@@ -1013,9 +1023,9 @@ private fun exportReportsXlsx(context: Context, uri: Uri, rows: List<List<String
             val excelRow = rowIndex + 1
             append("<row r=\"").append(excelRow).append("\">")
             row.forEachIndexed { columnIndex, value ->
-                val ref = columnName(columnIndex) + excelRow
+                val ref = xlsxColumnName(columnIndex) + excelRow
                 append("<c r=\"").append(ref).append("\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
-                append(xml(value))
+                append(xlsxXmlEscape(value))
                 append("</t></is></c>")
             }
             append("</row>")
