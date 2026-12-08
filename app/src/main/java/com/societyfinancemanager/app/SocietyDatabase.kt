@@ -18,7 +18,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 5
+        private const val DATABASE_VERSION = 6
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -49,6 +49,7 @@ class SocietyDatabase(context: Context) :
         createLoanPaymentsTable(db)
         createShareTransactionsTable(db)
         createFinancialYearClosingsTable(db)
+        createSalaryReconciliationsTable(db)
     }
 
     private fun createLoansTable(db: SQLiteDatabase) {
@@ -134,6 +135,27 @@ class SocietyDatabase(context: Context) :
         )
     }
 
+    private fun createSalaryReconciliationsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS salary_reconciliation_allocations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                salary_transaction_id INTEGER NOT NULL,
+                receipt_transaction_id INTEGER NOT NULL,
+                amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+                reconciliation_date TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                UNIQUE(salary_transaction_id, receipt_transaction_id),
+                FOREIGN KEY (salary_transaction_id) REFERENCES share_transactions(id) ON DELETE RESTRICT,
+                FOREIGN KEY (receipt_transaction_id) REFERENCES share_transactions(id) ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_salary_recon_salary ON salary_reconciliation_allocations(salary_transaction_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_salary_recon_receipt ON salary_reconciliation_allocations(receipt_transaction_id)")
+    }
+
     override fun onUpgrade(
         db: SQLiteDatabase,
         oldVersion: Int,
@@ -150,6 +172,9 @@ class SocietyDatabase(context: Context) :
         }
         if (oldVersion < 5) {
             createFinancialYearClosingsTable(db)
+        }
+        if (oldVersion < 6) {
+            createSalaryReconciliationsTable(db)
         }
     }
 
