@@ -111,16 +111,27 @@ class LoanDatabase(context: Context) {
         // The sanctioned principal is the opening balance for the payment ledger.
         // Changing it after payments exist would silently rewrite historical balances.
         database.rawQuery(
-            "SELECT principal_amount_paise FROM loans WHERE id = ?",
+            "SELECT principal_amount_paise, sanction_date, annual_interest_rate FROM loans WHERE id = ?",
             arrayOf(loan.id.toString())
         ).use { cursor ->
             check(cursor.moveToFirst()) { "Loan not found." }
+            val oldPrincipal = cursor.getLong(0)
+            val oldSanctionDate = cursor.getString(1)
+            val oldRate = cursor.getString(2)
             val hasPayments = database.rawQuery(
                 "SELECT 1 FROM loan_payments WHERE loan_id = ? LIMIT 1",
                 arrayOf(loan.id.toString())
             ).use { it.moveToFirst() }
-            require(!hasPayments || cursor.getLong(0) == loan.principalAmountPaise) {
-                "Sanctioned principal cannot be changed after payments are recorded. Add a documented adjustment instead."
+            if (hasPayments) {
+                require(oldPrincipal == loan.principalAmountPaise) {
+                    "Sanctioned principal cannot be changed after payments are recorded. Add a documented adjustment instead."
+                }
+                require(oldSanctionDate == loan.sanctionDate) {
+                    "Sanction date cannot be changed after payments are recorded."
+                }
+                require(oldRate == loan.annualInterestRate) {
+                    "Interest rate cannot be changed until dated rate history is supported."
+                }
             }
         }
 
