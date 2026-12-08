@@ -266,15 +266,19 @@ internal class ShareLedgerDatabase(context: Context) {
     fun isShareInterestPosted(societyId: Long, financialYearStart: Int): Boolean =
         db.rawQuery("SELECT 1 FROM share_interest_postings WHERE society_id = ? AND financial_year_start = ? LIMIT 1", arrayOf(societyId.toString(), financialYearStart.toString())).use { it.moveToFirst() }
 
-    fun postShareInterest(societyId: Long, financialYearStart: Int): Long {
+    fun postShareInterest(societyId: Long, financialYearStart: Int, expectedTotalPaise: Long): Long {
         require(financialYearStart in 1900..9998) { "Enter a valid financial-year start year." }
+        require(expectedTotalPaise >= 0L) { "Expected interest cannot be negative." }
         val closingDate = LocalDate.of(financialYearStart + 1, 3, 31)
         require(!LocalDate.now().isBefore(closingDate)) { "Share interest can only be posted after the financial year has ended." }
-        val preview = getShareInterestPreview(societyId, financialYearStart)
-        val total = preview.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
         db.beginTransaction()
         try {
             require(!isShareInterestPosted(societyId, financialYearStart)) { "Share interest has already been posted for this financial year." }
+            val preview = getShareInterestPreview(societyId, financialYearStart)
+            val total = preview.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
+            require(total == expectedTotalPaise) {
+                "The ledger or rate history changed after the preview. Recalculate and review the updated amount before posting."
+            }
             if (total > 0L) {
                 val date = closingDate.toString()
                 validateChronologicalLedger(societyId, date, ShareTransactionType.SHARE_INTEREST, total)
@@ -665,7 +669,8 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             confirmButton = {
                 Button(enabled = shareInterestPreview != null && year != null && societyId != null && !alreadyPosted && !LocalDate.now().isBefore(LocalDate.of(year + 1, 3, 31)), onClick = {
                     try {
-                        val total = ledger.postShareInterest(societyId!!, year!!)
+                        val expectedTotal = shareInterestPreview!!.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
+                        val total = ledger.postShareInterest(societyId!!, year!!, expectedTotal)
                         refresh(); shareInterestPreview = null; showShareInterestDialog = false
                         Toast.makeText(context, "Posted share interest: ₹${money(total)}", Toast.LENGTH_LONG).show()
                     } catch (e: Exception) { error = e.message ?: "Could not post share interest." }
