@@ -78,10 +78,10 @@ object DailyLoanInterestCalculator {
                 require(principal >= 0L) { "Principal reductions exceed the outstanding principal on $segmentStart." }
             }
             val applicableRate = rates.last { !it.effectiveDate.isAfter(segmentStart) }.annualRatePercent
-            val segmentInterest = accruedInterestPaise(
-                principal, applicableRate, segmentStart, segmentEnd
+            val segmentDays = ChronoUnit.DAYS.between(segmentStart, segmentEnd)
+            total = total.add(
+                interestForDays(principal, BigDecimal(applicableRate), segmentDays)
             )
-            total = total.add(BigDecimal.valueOf(segmentInterest))
         }
         return total.setScale(0, RoundingMode.HALF_UP).longValueExact()
     }
