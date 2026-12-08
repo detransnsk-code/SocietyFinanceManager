@@ -194,17 +194,11 @@ class LoanDatabase(context: Context) {
             require(oldRate == loan.annualInterestRate) {
                 "Use the dated rate-change workflow to change the interest rate."
             }
-            val hasPayments = database.rawQuery(
-                "SELECT 1 FROM loan_payments WHERE loan_id = ? LIMIT 1",
-                arrayOf(loan.id.toString())
-            ).use { it.moveToFirst() }
-            if (hasPayments) {
-                require(oldPrincipal == loan.principalAmountPaise) {
-                    "Sanctioned principal cannot be changed after payments are recorded. Add a documented adjustment instead."
-                }
-                require(oldSanctionDate == loan.sanctionDate) {
-                    "Sanction date cannot be changed after payments are recorded."
-                }
+            require(oldPrincipal == loan.principalAmountPaise) {
+                "Sanctioned principal is immutable after loan creation. Add a documented adjustment instead."
+            }
+            require(oldSanctionDate == loan.sanctionDate) {
+                "Sanction date is immutable after loan creation."
             }
         }
 
