@@ -18,7 +18,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 6
+        private const val DATABASE_VERSION = 7
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -146,7 +146,6 @@ class SocietyDatabase(context: Context) :
                 reconciliation_date TEXT NOT NULL,
                 notes TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
-                UNIQUE(salary_transaction_id, receipt_transaction_id),
                 FOREIGN KEY (salary_transaction_id) REFERENCES share_transactions(id) ON DELETE RESTRICT,
                 FOREIGN KEY (receipt_transaction_id) REFERENCES share_transactions(id) ON DELETE RESTRICT
             )
@@ -154,6 +153,20 @@ class SocietyDatabase(context: Context) :
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_salary_recon_salary ON salary_reconciliation_allocations(salary_transaction_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_salary_recon_receipt ON salary_reconciliation_allocations(receipt_transaction_id)")
+    }
+
+    private fun rebuildSalaryReconciliationsWithoutPairUniqueness(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE salary_reconciliation_allocations RENAME TO salary_reconciliation_allocations_old")
+        createSalaryReconciliationsTable(db)
+        db.execSQL(
+            """
+            INSERT INTO salary_reconciliation_allocations
+                (id, salary_transaction_id, receipt_transaction_id, amount_paise, reconciliation_date, notes, created_at)
+            SELECT id, salary_transaction_id, receipt_transaction_id, amount_paise, reconciliation_date, notes, created_at
+            FROM salary_reconciliation_allocations_old
+            """.trimIndent()
+        )
+        db.execSQL("DROP TABLE salary_reconciliation_allocations_old")
     }
 
     override fun onUpgrade(
@@ -175,6 +188,8 @@ class SocietyDatabase(context: Context) :
         }
         if (oldVersion < 6) {
             createSalaryReconciliationsTable(db)
+        } else if (oldVersion < 7) {
+            rebuildSalaryReconciliationsWithoutPairUniqueness(db)
         }
     }
 
