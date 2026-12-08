@@ -18,7 +18,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 7
+        private const val DATABASE_VERSION = 8
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -50,6 +50,7 @@ class SocietyDatabase(context: Context) :
         createShareTransactionsTable(db)
         createFinancialYearClosingsTable(db)
         createSalaryReconciliationsTable(db)
+        createAuditLogAndTriggers(db)
     }
 
     private fun createLoansTable(db: SQLiteDatabase) {
@@ -171,6 +172,84 @@ class SocietyDatabase(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_salary_recon_receipt ON salary_reconciliation_allocations(receipt_transaction_id)")
     }
 
+    private fun createAuditLogAndTriggers(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entity_type TEXT NOT NULL,
+                entity_id INTEGER NOT NULL,
+                action TEXT NOT NULL,
+                event_date TEXT NOT NULL DEFAULT '',
+                details TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at DESC, id DESC)")
+
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_share_transaction_insert
+            AFTER INSERT ON share_transactions BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('SHARE_TRANSACTION', NEW.id, 'INSERT', NEW.transaction_date,
+                    'society_id=' || NEW.society_id || '; type=' || NEW.transaction_type ||
+                    '; amount_paise=' || NEW.amount_paise || '; reference=' || NEW.reference,
+                    NEW.created_at);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_loan_payment_insert
+            AFTER INSERT ON loan_payments BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('LOAN_PAYMENT', NEW.id, 'INSERT', NEW.payment_date,
+                    'loan_id=' || NEW.loan_id || '; principal_paise=' || NEW.principal_paid_paise ||
+                    '; interest_paise=' || NEW.interest_paid_paise || '; charges_paise=' || NEW.charges_paid_paise,
+                    NEW.created_at);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_salary_reconciliation_insert
+            AFTER INSERT ON salary_reconciliation_allocations BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('SALARY_RECONCILIATION', NEW.id, 'INSERT', NEW.reconciliation_date,
+                    'salary_transaction_id=' || NEW.salary_transaction_id ||
+                    '; receipt_transaction_id=' || NEW.receipt_transaction_id ||
+                    '; amount_paise=' || NEW.amount_paise,
+                    NEW.created_at);
+            END
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TRIGGER IF NOT EXISTS audit_financial_year_close_insert
+            AFTER INSERT ON financial_year_closings BEGIN
+                INSERT INTO audit_log(entity_type, entity_id, action, event_date, details, created_at)
+                VALUES('FINANCIAL_YEAR_CLOSE', NEW.id, 'INSERT', NEW.closing_date,
+                    'society_id=' || NEW.society_id || '; financial_year_start=' ||
+                    NEW.financial_year_start || '; transferred_paise=' || NEW.transferred_amount_paise,
+                    NEW.created_at);
+            END
+        """.trimIndent())
+
+        val appendOnlyTables = listOf(
+            "share_transactions", "loan_payments",
+            "salary_reconciliation_allocations", "financial_year_closings", "audit_log"
+        )
+        appendOnlyTables.forEach { table ->
+            db.execSQL("""
+                CREATE TRIGGER IF NOT EXISTS ${table}_no_update
+                BEFORE UPDATE ON $table BEGIN
+                    SELECT RAISE(ABORT, 'This record is append-only. Add a correcting adjustment instead.');
+                END
+            """.trimIndent())
+            db.execSQL("""
+                CREATE TRIGGER IF NOT EXISTS ${table}_no_delete
+                BEFORE DELETE ON $table BEGIN
+                    SELECT RAISE(ABORT, 'This record is append-only and cannot be deleted.');
+                END
+            """.trimIndent())
+        }
+    }
+
     override fun onUpgrade(
         db: SQLiteDatabase,
         oldVersion: Int,
@@ -192,6 +271,9 @@ class SocietyDatabase(context: Context) :
             createSalaryReconciliationsTable(db)
         } else if (oldVersion < 7) {
             rebuildSalaryReconciliationsWithoutPairUniqueness(db)
+        }
+        if (oldVersion < 8) {
+            createAuditLogAndTriggers(db)
         }
     }
 
