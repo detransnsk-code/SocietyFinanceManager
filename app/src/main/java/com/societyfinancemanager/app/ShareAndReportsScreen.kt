@@ -218,6 +218,87 @@ internal class ShareLedgerDatabase(context: Context) {
                 }
             }
     }
+    fun getShareInterestRateHistory(societyId: Long): List<ShareInterestRate> {
+        val rates = mutableListOf<ShareInterestRate>()
+        db.rawQuery("SELECT effective_from, annual_rate_percent FROM society_share_rate_history WHERE society_id = ? ORDER BY effective_from, id", arrayOf(societyId.toString())).use { c ->
+            while (c.moveToNext()) rates.add(ShareInterestRate(LocalDate.parse(c.getString(0)), c.getString(1)))
+        }
+        return rates
+    }
+
+    fun addShareInterestRate(societyId: Long, effectiveFrom: String, annualRatePercent: String): Long {
+        val date = LocalDate.parse(effectiveFrom)
+        val rate = BigDecimal(annualRatePercent.trim())
+        require(rate >= BigDecimal.ZERO && rate <= BigDecimal("100")) { "Annual share-interest rate must be between 0 and 100." }
+        val history = getShareInterestRateHistory(societyId)
+        require(history.none { it.effectiveFrom == date }) { "A share-interest rate already exists for this effective date." }
+        require(history.isEmpty() || date.isAfter(history.maxOf { it.effectiveFrom })) { "Add share-interest rates in effective-date order. Existing rates cannot be changed." }
+        val values = ContentValues().apply {
+            put("society_id", societyId); put("effective_from", date.toString())
+            put("annual_rate_percent", rate.stripTrailingZeros().toPlainString()); put("created_at", System.currentTimeMillis())
+        }
+        return db.insertOrThrow("society_share_rate_history", null, values)
+    }
+
+    fun getShareInterestPreview(societyId: Long, financialYearStart: Int): List<MonthlyShareInterest> {
+        require(financialYearStart in 1900..9998) { "Enter a valid financial-year start year." }
+        val start = LocalDate.of(financialYearStart, 4, 1)
+        val end = LocalDate.of(financialYearStart + 1, 4, 1)
+        val entries = getTransactions(societyId).sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
+        fun signedDelta(entry: ShareTransaction): Long? = when (entry.type) {
+            ShareTransactionType.MEMBERSHIP_TO_SHARE, ShareTransactionType.SHARE_DEPOSIT, ShareTransactionType.SHARE_INTEREST -> entry.amountPaise
+            ShareTransactionType.SHARE_WITHDRAWAL -> Math.negateExact(entry.amountPaise)
+            else -> null
+        }
+        var opening = 0L
+        entries.filter { LocalDate.parse(it.date).isBefore(start) }.forEach { entry ->
+            signedDelta(entry)?.let { opening = Math.addExact(opening, it) }
+        }
+        require(opening >= 0L) { "Opening share balance is negative; correct the ledger before calculating interest." }
+        val changes = entries.mapNotNull { entry ->
+            val d = LocalDate.parse(entry.date)
+            val delta = signedDelta(entry)
+            if (delta != null && !d.isBefore(start) && d.isBefore(end)) ShareBalanceChange(d, delta) else null
+        }
+        return MonthlyClosingBalanceShareInterestCalculator.calculate(start, end, changes, getShareInterestRateHistory(societyId), opening)
+    }
+
+    fun isShareInterestPosted(societyId: Long, financialYearStart: Int): Boolean =
+        db.rawQuery("SELECT 1 FROM share_interest_postings WHERE society_id = ? AND financial_year_start = ? LIMIT 1", arrayOf(societyId.toString(), financialYearStart.toString())).use { it.moveToFirst() }
+
+    fun postShareInterest(societyId: Long, financialYearStart: Int): Long {
+        require(financialYearStart in 1900..9998) { "Enter a valid financial-year start year." }
+        val end = LocalDate.of(financialYearStart + 1, 4, 1)
+        require(!LocalDate.now().isBefore(end.minusDays(1))) { "Share interest can only be posted after the financial year has ended." }
+        val preview = getShareInterestPreview(societyId, financialYearStart)
+        val total = preview.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
+        db.beginTransaction()
+        try {
+            require(!isShareInterestPosted(societyId, financialYearStart)) { "Share interest has already been posted for this financial year." }
+            preview.filter { it.interestPaise > 0L }.forEach { month ->
+                val date = month.month.atEndOfMonth().toString()
+                validateChronologicalLedger(societyId, date, ShareTransactionType.SHARE_INTEREST, month.interestPaise)
+                val values = ContentValues().apply {
+                    put("society_id", societyId); put("transaction_date", date)
+                    put("transaction_type", ShareTransactionType.SHARE_INTEREST)
+                    put("amount_paise", month.interestPaise)
+                    put("reference", "FY $financialYearStart-\${(financialYearStart + 1).toString().takeLast(2)} share interest")
+                    put("notes", "Calculated using monthly closing share balance; annual rate ${month.annualRatePercent}%; posted from confirmed app preview.")
+                    put("created_at", System.currentTimeMillis())
+                }
+                db.insertOrThrow("share_transactions", null, values)
+            }
+            val posting = ContentValues().apply {
+                put("society_id", societyId); put("financial_year_start", financialYearStart)
+                put("financial_year_end_exclusive", end.toString()); put("total_interest_paise", total)
+                put("posted_at", System.currentTimeMillis())
+            }
+            db.insertOrThrow("share_interest_postings", null, posting)
+            db.setTransactionSuccessful()
+            return total
+        } finally { db.endTransaction() }
+    }
+
     fun getReconciliationCandidates(societyId: Long, type: String): List<ReconciliationCandidate> {
         require(type == ShareTransactionType.SALARY_DEDUCTION || type == ShareTransactionType.MEMBERSHIP_RECEIPT)
         return getTransactions(societyId).filter { it.type == type }.mapNotNull { entry ->
@@ -344,6 +425,11 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     var showTypePicker by remember { mutableStateOf(false) }
     var showYearEndDialog by remember { mutableStateOf(false) }
     var showReconciliationDialog by remember { mutableStateOf(false) }
+    var showShareInterestDialog by remember { mutableStateOf(false) }
+    var shareInterestYear by remember { mutableStateOf((if (LocalDate.now().monthValue >= 4) LocalDate.now().year - 1 else LocalDate.now().year - 2).toString()) }
+    var shareInterestRate by remember { mutableStateOf("") }
+    var shareInterestEffectiveDate by remember { mutableStateOf("") }
+    var shareInterestPreview by remember { mutableStateOf<List<MonthlyShareInterest>?>(null) }
     var selectedSalaryId by remember { mutableStateOf<Long?>(null) }
     var selectedReceiptId by remember { mutableStateOf<Long?>(null) }
     var reconciliationAmount by remember { mutableStateOf("") }
@@ -401,6 +487,16 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 showYearEndDialog = true
             }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (isMarathi) "आर्थिक वर्ष बंद करा (३१ मार्च)" else "Close financial year (31 March)")
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                val fy = if (LocalDate.now().monthValue >= 4) LocalDate.now().year - 1 else LocalDate.now().year - 2
+                shareInterestYear = fy.toString()
+                shareInterestRate = ""
+                shareInterestEffectiveDate = LocalDate.of(fy, 4, 1).toString()
+                shareInterestPreview = null; error = ""; showShareInterestDialog = true
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (isMarathi) "भागभांडवल व्याज मोजा / जमा करा" else "Calculate / post share interest")
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = {
@@ -514,6 +610,67 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                     Text(if (isMarathi) "रद्द करा" else "Cancel")
                 }
             }
+        )
+    }
+
+    if (showShareInterestDialog) {
+        val year = shareInterestYear.toIntOrNull()
+        val societyId = selectedSociety?.id
+        val history = societyId?.let { ledger.getShareInterestRateHistory(it) }.orEmpty()
+        val alreadyPosted = year != null && societyId != null && ledger.isShareInterestPosted(societyId, year)
+        AlertDialog(
+            onDismissRequest = { showShareInterestDialog = false },
+            title = { Text(if (isMarathi) "भागभांडवल व्याज" else "Share-interest calculation and posting") },
+            text = {
+                Column(Modifier.height(480.dp).verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(shareInterestYear, { shareInterestYear = it.filter(Char::isDigit).take(4); shareInterestPreview = null }, label = { Text("Financial year start (e.g. 2025 = 2025–26)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(shareInterestRate, { shareInterestRate = it; shareInterestPreview = null }, label = { Text("Annual share-interest rate (%)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(shareInterestEffectiveDate, { shareInterestEffectiveDate = it; shareInterestPreview = null }, label = { Text("Rate effective from (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Button(onClick = {
+                        try {
+                            val id = societyId ?: throw IllegalArgumentException("Select a society.")
+                            ledger.addShareInterestRate(id, LocalDate.parse(shareInterestEffectiveDate).toString(), shareInterestRate)
+                            shareInterestRate = ""; shareInterestPreview = null; error = ""
+                        } catch (e: Exception) { error = e.message ?: "Could not save rate." }
+                    }, modifier = Modifier.fillMaxWidth(), enabled = societyId != null && shareInterestRate.isNotBlank() && shareInterestEffectiveDate.isNotBlank()) {
+                        Text(if (isMarathi) "दर इतिहासात जतन करा" else "Save dated rate")
+                    }
+                    if (history.isNotEmpty()) {
+                        Text(if (isMarathi) "जतन केलेले दर" else "Saved rate history", style = MaterialTheme.typography.titleSmall)
+                        history.forEach { Text("${it.effectiveFrom}: ${it.annualRatePercent}%") }
+                    } else Text("No share-interest rate is saved for this society yet.")
+                    Button(onClick = {
+                        try {
+                            val id = societyId ?: throw IllegalArgumentException("Select a society.")
+                            val fy = year ?: throw IllegalArgumentException("Enter a valid financial year.")
+                            shareInterestPreview = ledger.getShareInterestPreview(id, fy); error = ""
+                        } catch (e: Exception) { shareInterestPreview = null; error = e.message ?: "Could not calculate interest." }
+                    }, modifier = Modifier.fillMaxWidth(), enabled = societyId != null && year != null) {
+                        Text(if (isMarathi) "व्याज पूर्वावलोकन" else "Calculate preview")
+                    }
+                    shareInterestPreview?.let { rows ->
+                        Text("Monthly closing-balance preview", style = MaterialTheme.typography.titleSmall)
+                        rows.forEach { row ->
+                            Text("${row.month}: closing ₹${money(row.closingBalancePaise)} × ${row.annualRatePercent}% → ₹${money(row.interestPaise)}")
+                        }
+                        val total = rows.fold(0L) { sum, row -> Math.addExact(sum, row.interestPaise) }
+                        Text("Total interest: ₹${money(total)}", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (alreadyPosted) Text("Interest has already been posted for this financial year. Duplicate posting is blocked.", color = MaterialTheme.colorScheme.error)
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                    Text("This workflow uses monthly closing share balance and the dated annual rates saved above. Confirm that this matches the society's rules. Posting creates dated ledger entries and cannot be edited or deleted.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(enabled = shareInterestPreview != null && year != null && societyId != null && !alreadyPosted && !LocalDate.now().isBefore(LocalDate.of(year + 1, 3, 31)), onClick = {
+                    try {
+                        val total = ledger.postShareInterest(societyId!!, year!!)
+                        refresh(); shareInterestPreview = null; showShareInterestDialog = false
+                        Toast.makeText(context, "Posted share interest: ₹${money(total)}", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) { error = e.message ?: "Could not post share interest." }
+                }) { Text(if (isMarathi) "पूर्वावलोकन जमा करा" else "Confirm and post preview") }
+            },
+            dismissButton = { TextButton(onClick = { showShareInterestDialog = false }) { Text(if (isMarathi) "बंद" else "Close") } }
         )
     }
 
