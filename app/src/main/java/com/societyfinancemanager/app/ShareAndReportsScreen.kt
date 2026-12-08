@@ -136,6 +136,7 @@ internal class ShareLedgerDatabase(context: Context) {
     fun closeFinancialYear(societyId: Long, financialYearStart: Int): Long {
         require(financialYearStart in 1900..9998) { "Enter a valid financial-year start year." }
         val closingDate = LocalDate.of(financialYearStart + 1, 3, 31).toString()
+        require(!LocalDate.now().isBefore(LocalDate.parse(closingDate))) { "A financial year cannot be closed before its 31 March closing date." }
         db.beginTransaction()
         try {
             val alreadyClosed = db.rawQuery(
@@ -414,6 +415,7 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                     Spacer(Modifier.height(8.dp))
                     Text(if (closingDate != null) "Closing date: $closingDate" else "Enter a valid year.")
                     Text(if (preview != null) "Membership balance to transfer: ₹${money(preview)}" else "Unable to calculate the historical balance. Check the ledger.")
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                     Text(
                         if (isMarathi) "पुष्टी केल्यावर ३१ मार्च रोजी उपलब्ध सभासद निधी भागभांडवलात अंतर्गत हस्तांतरित होईल. रोख जमा होणार नाही. एकाच वर्षाचे हस्तांतरण पुन्हा होऊ शकत नाही."
                         else "Confirming posts an internal transfer of the available membership balance to share capital on 31 March. It is not a cash deposit. The same year cannot be closed twice.",
@@ -423,10 +425,10 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             },
             confirmButton = {
                 Button(
-                    enabled = closingDate != null && preview != null && selectedSociety != null,
+                    enabled = closingDate != null && preview != null && selectedSociety != null && !LocalDate.now().isBefore(LocalDate.parse(closingDate)),
                     onClick = {
                         try {
-                            val society = selectedSociety ?: error("Select a society.")
+                            val society = selectedSociety ?: throw IllegalStateException("Select a society.")
                             ledger.closeFinancialYear(society.id, year!!)
                             refresh()
                             showYearEndDialog = false
