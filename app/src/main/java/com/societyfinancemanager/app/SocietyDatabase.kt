@@ -18,7 +18,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -26,6 +26,11 @@ class SocietyDatabase(context: Context) :
         private const val COLUMN_REGISTRATION = "registration_number"
         private const val COLUMN_ADDRESS = "address"
         private const val COLUMN_CREATED_AT = "created_at"
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true)
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -40,6 +45,28 @@ class SocietyDatabase(context: Context) :
             )
             """.trimIndent()
         )
+        createLoansTable(db)
+    }
+
+    private fun createLoansTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS loans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id INTEGER NOT NULL UNIQUE,
+                loan_account_number TEXT NOT NULL,
+                loan_type TEXT NOT NULL,
+                sanction_date TEXT NOT NULL,
+                principal_amount_paise INTEGER NOT NULL,
+                annual_interest_rate TEXT NOT NULL,
+                tenure_months INTEGER NOT NULL,
+                monthly_installment_paise INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                FOREIGN KEY (society_id) REFERENCES $TABLE_SOCIETIES($COLUMN_ID)
+                    ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(
@@ -47,7 +74,9 @@ class SocietyDatabase(context: Context) :
         oldVersion: Int,
         newVersion: Int
     ) {
-        // Database upgrades will be handled through migrations.
+        if (oldVersion < 2) {
+            createLoansTable(db)
+        }
     }
 
     fun addSociety(
