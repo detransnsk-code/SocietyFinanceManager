@@ -18,6 +18,24 @@ data class Loan(
     val status: String
 )
 
+data class LoanPayment(
+    val id: Long,
+    val loanId: Long,
+    val paymentDate: String,
+    val principalPaidPaise: Long,
+    val interestPaidPaise: Long,
+    val chargesPaidPaise: Long,
+    val reference: String,
+    val notes: String
+)
+
+data class LoanBalance(
+    val principalOutstandingPaise: Long,
+    val totalPrincipalPaidPaise: Long,
+    val totalInterestPaidPaise: Long,
+    val totalChargesPaidPaise: Long
+)
+
 class LoanDatabase(context: Context) {
 
     private val helper = SocietyDatabase(context.applicationContext)
@@ -103,6 +121,73 @@ class LoanDatabase(context: Context) {
         }
 
         return database.update("loans", values, "id = ?", arrayOf(loan.id.toString()))
+    }
+
+    fun addPayment(
+        loanId: Long,
+        paymentDate: String,
+        principalPaidPaise: Long,
+        interestPaidPaise: Long,
+        chargesPaidPaise: Long,
+        reference: String = "",
+        notes: String = ""
+    ): Long {
+        require(paymentDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) { "Payment date must be YYYY-MM-DD." }
+        require(principalPaidPaise >= 0 && interestPaidPaise >= 0 && chargesPaidPaise >= 0)
+        require(principalPaidPaise + interestPaidPaise + chargesPaidPaise > 0) { "Enter a payment amount." }
+        val balance = getLoanBalance(loanId)
+        require(principalPaidPaise <= balance.principalOutstandingPaise) { "Principal payment exceeds outstanding principal." }
+        val values = ContentValues().apply {
+            put("loan_id", loanId)
+            put("payment_date", paymentDate)
+            put("principal_paid_paise", principalPaidPaise)
+            put("interest_paid_paise", interestPaidPaise)
+            put("charges_paid_paise", chargesPaidPaise)
+            put("reference", reference.trim())
+            put("notes", notes.trim())
+            put("created_at", System.currentTimeMillis())
+        }
+        return database.insertOrThrow("loan_payments", null, values)
+    }
+
+    fun getPayments(loanId: Long): List<LoanPayment> {
+        val result = mutableListOf<LoanPayment>()
+        database.query("loan_payments", null, "loan_id = ?", arrayOf(loanId.toString()), null, null, "payment_date DESC, id DESC").use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(LoanPayment(
+                    cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                    cursor.getLong(cursor.getColumnIndexOrThrow("loan_id")),
+                    cursor.getString(cursor.getColumnIndexOrThrow("payment_date")),
+                    cursor.getLong(cursor.getColumnIndexOrThrow("principal_paid_paise")),
+                    cursor.getLong(cursor.getColumnIndexOrThrow("interest_paid_paise")),
+                    cursor.getLong(cursor.getColumnIndexOrThrow("charges_paid_paise")),
+                    cursor.getString(cursor.getColumnIndexOrThrow("reference")),
+                    cursor.getString(cursor.getColumnIndexOrThrow("notes"))
+                ))
+            }
+        }
+        return result
+    }
+
+    fun getLoanBalance(loanId: Long): LoanBalance {
+        var principal = 0L
+        var interest = 0L
+        var charges = 0L
+        database.rawQuery(
+            "SELECT l.principal_amount_paise, " +
+                "COALESCE(SUM(p.principal_paid_paise),0), " +
+                "COALESCE(SUM(p.interest_paid_paise),0), " +
+                "COALESCE(SUM(p.charges_paid_paise),0) " +
+                "FROM loans l LEFT JOIN loan_payments p ON p.loan_id=l.id WHERE l.id=? GROUP BY l.id",
+            arrayOf(loanId.toString())
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Loan not found." }
+            principal = (cursor.getLong(0) - cursor.getLong(1)).coerceAtLeast(0)
+            val principalPaid = cursor.getLong(1)
+            interest = cursor.getLong(2)
+            charges = cursor.getLong(3)
+            return LoanBalance(principal, principalPaid, interest, charges)
+        }
     }
 
     fun updateLoanStatus(loanId: Long, status: String): Int {
