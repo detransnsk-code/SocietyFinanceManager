@@ -1,3 +1,4 @@
+
 package com.societyfinancemanager.app
 
 import android.os.Bundle
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
@@ -20,25 +22,31 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
@@ -78,7 +86,10 @@ private fun SocietyFinanceApp() {
         topBar = {
             TopAppBar(
                 title = {
-                    Text(if (isMarathi) "सोसायटी फायनान्स मॅनेजर" else "Society Finance Manager")
+                    Text(
+                        if (isMarathi) "सोसायटी फायनान्स मॅनेजर"
+                        else "Society Finance Manager"
+                    )
                 },
                 actions = {
                     TextButton(onClick = { isMarathi = !isMarathi }) {
@@ -97,17 +108,37 @@ private fun SocietyFinanceApp() {
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        icon = { androidx.compose.material3.Icon(tab.icon, contentDescription = null) },
-                        label = { Text(if (isMarathi) tab.marathi else tab.english) }
+                        icon = {
+                            androidx.compose.material3.Icon(
+                                tab.icon,
+                                contentDescription = null
+                            )
+                        },
+                        label = {
+                            Text(if (isMarathi) tab.marathi else tab.english)
+                        }
                     )
                 }
             }
         }
     ) { innerPadding ->
         when (selectedTab) {
-            0 -> DashboardScreen(isMarathi, Modifier.padding(innerPadding))
+            0 -> DashboardScreen(
+                isMarathi,
+                Modifier.padding(innerPadding)
+            )
+
+            1 -> SocietiesScreen(
+                isMarathi,
+                Modifier.padding(innerPadding)
+            )
+
             else -> PlaceholderScreen(
-                title = if (isMarathi) tabs[selectedTab].marathi else tabs[selectedTab].english,
+                title = if (isMarathi) {
+                    tabs[selectedTab].marathi
+                } else {
+                    tabs[selectedTab].english
+                },
                 isMarathi = isMarathi,
                 modifier = Modifier.padding(innerPadding)
             )
@@ -116,59 +147,89 @@ private fun SocietyFinanceApp() {
 }
 
 @Composable
-private fun DashboardScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
+private fun DashboardScreen(
+    isMarathi: Boolean,
+    modifier: Modifier = Modifier
+) {
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Text(
-                text = if (isMarathi) "आपल्या आर्थिक नोंदींचा आढावा" else "Your financial overview",
+                text = if (isMarathi) {
+                    "आपल्या आर्थिक नोंदींचा आढावा"
+                } else {
+                    "Your financial overview"
+                },
                 style = MaterialTheme.typography.titleLarge
             )
+
             Spacer(Modifier.height(4.dp))
+
             Text(
-                text = if (isMarathi) "ऑफलाइन सोसायटी व्यवस्थापन" else "Offline society management",
+                text = if (isMarathi) {
+                    "ऑफलाइन सोसायटी व्यवस्थापन"
+                } else {
+                    "Offline society management"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+
         item {
             SummaryCard(
-                title = if (isMarathi) "एकूण कर्ज बाकी" else "Total loan outstanding",
+                title = if (isMarathi) "एकूण कर्ज बाकी"
+                else "Total loan outstanding",
                 value = "₹0.00",
-                note = if (isMarathi) "नोंदी जोडल्यानंतर येथे दिसेल" else "Will appear after you add records"
+                note = if (isMarathi) "नोंदी जोडल्यानंतर येथे दिसेल"
+                else "Will appear after you add records"
             )
         }
+
         item {
             SummaryCard(
-                title = if (isMarathi) "भागभांडवल शिल्लक" else "Share capital balance",
+                title = if (isMarathi) "भागभांडवल शिल्लक"
+                else "Share capital balance",
                 value = "₹0.00",
-                note = if (isMarathi) "प्रारंभिक नमुना मूल्य" else "Initial sample value"
+                note = if (isMarathi) "प्रारंभिक नमुना मूल्य"
+                else "Initial sample value"
             )
         }
+
         item {
             SummaryCard(
-                title = if (isMarathi) "या महिन्याची EMI" else "This month's EMI",
+                title = if (isMarathi) "या महिन्याची EMI"
+                else "This month's EMI",
                 value = "₹0.00",
-                note = if (isMarathi) "अद्याप कोणतेही कर्ज नोंदवलेले नाही" else "No loans recorded yet"
+                note = if (isMarathi) "अद्याप कोणतेही कर्ज नोंदवलेले नाही"
+                else "No loans recorded yet"
             )
         }
+
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                )
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
                         if (isMarathi) "पुढील टप्पा" else "Next development step",
                         style = MaterialTheme.typography.titleMedium
                     )
+
                     Spacer(Modifier.height(6.dp))
+
                     Text(
-                        if (isMarathi) "सोसायटी नोंदणी आणि सुरक्षित स्थानिक डेटाबेस तयार केला जाईल."
-                        else "We will add society registration and a secure local database next."
+                        if (isMarathi) {
+                            "सोसायटी नोंदणी आणि सुरक्षित डेटाबेसचा विकास सुरू आहे."
+                        } else {
+                            "Society registration is now being connected to local storage."
+                        }
                     )
                 }
             }
@@ -177,7 +238,11 @@ private fun DashboardScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SummaryCard(title: String, value: String, note: String) {
+private fun SummaryCard(
+    title: String,
+    value: String,
+    note: String
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp)
@@ -187,22 +252,335 @@ private fun SummaryCard(title: String, value: String, note: String) {
             Spacer(Modifier.height(8.dp))
             Text(value, style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(4.dp))
-            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
 
 @Composable
-private fun PlaceholderScreen(title: String, isMarathi: Boolean, modifier: Modifier = Modifier) {
+private fun SocietiesScreen(
+    isMarathi: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+
+    val database = remember {
+        SocietyDatabase(context.applicationContext)
+    }
+
+    val societies = remember {
+        mutableStateListOf<Society>()
+    }
+
+    var showForm by remember { mutableStateOf(false) }
+    var editingSociety by remember { mutableStateOf<Society?>(null) }
+    var deletingSociety by remember { mutableStateOf<Society?>(null) }
+
+    var societyName by remember { mutableStateOf("") }
+    var registrationNumber by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf("") }
+
+    fun refreshSocieties() {
+        societies.clear()
+        societies.addAll(database.getAllSocieties())
+    }
+
+    LaunchedEffect(database) {
+        refreshSocieties()
+    }
+
     Column(
-        modifier = modifier.fillMaxSize().padding(24.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
+        Text(
+            if (isMarathi) "सोसायटी व्यवस्थापन" else "Society Management",
+            style = MaterialTheme.typography.headlineSmall
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Button(
+            onClick = {
+                editingSociety = null
+                societyName = ""
+                registrationNumber = ""
+                address = ""
+                errorMessage = ""
+                showForm = true
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (isMarathi) "+ नवीन सोसायटी जोडा"
+                else "+ Add New Society"
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        if (societies.isEmpty()) {
+            Text(
+                if (isMarathi) {
+                    "अद्याप कोणतीही सोसायटी जोडलेली नाही."
+                } else {
+                    "No societies added yet."
+                },
+                style = MaterialTheme.typography.bodyLarge
+            )
+        } else {
+            Text(
+                if (isMarathi) "नोंदणीकृत सोसायट्या"
+                else "Registered Societies",
+                style = MaterialTheme.typography.titleMedium
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(societies, key = { it.id }) { society ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(
+                                society.name,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Spacer(Modifier.height(4.dp))
+
+                            Text(
+                                "${if (isMarathi) "नोंदणी क्रमांक" else "Registration No."}: " +
+                                    (society.registrationNumber.ifBlank {
+                                        if (isMarathi) "नाही" else "Not provided"
+                                    })
+                            )
+
+                            Spacer(Modifier.height(4.dp))
+
+                            Text(
+                                "${if (isMarathi) "पत्ता" else "Address"}: " +
+                                    (society.address.ifBlank {
+                                        if (isMarathi) "नाही" else "Not provided"
+                                    })
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        editingSociety = society
+                                        societyName = society.name
+                                        registrationNumber = society.registrationNumber
+                                        address = society.address
+                                        errorMessage = ""
+                                        showForm = true
+                                    }
+                                ) {
+                                    Text(if (isMarathi) "संपादित करा" else "Edit")
+                                }
+
+                                TextButton(
+                                    onClick = {
+                                        deletingSociety = society
+                                    }
+                                ) {
+                                    Text(if (isMarathi) "हटवा" else "Delete")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showForm) {
+        AlertDialog(
+            onDismissRequest = { showForm = false },
+            title = {
+                Text(
+                    if (editingSociety == null) {
+                        if (isMarathi) "नवीन सोसायटी" else "Add Society"
+                    } else {
+                        if (isMarathi) "सोसायटी संपादित करा" else "Edit Society"
+                    }
+                )
+            },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = societyName,
+                        onValueChange = {
+                            societyName = it
+                            errorMessage = ""
+                        },
+                        label = {
+                            Text(if (isMarathi) "सोसायटीचे नाव" else "Society Name")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    OutlinedTextField(
+                        value = registrationNumber,
+                        onValueChange = { registrationNumber = it },
+                        label = {
+                            Text(
+                                if (isMarathi) "नोंदणी क्रमांक"
+                                else "Registration Number"
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    OutlinedTextField(
+                        value = address,
+                        onValueChange = { address = it },
+                        label = {
+                            Text(if (isMarathi) "पत्ता" else "Address")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2
+                    )
+
+                    if (errorMessage.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            errorMessage,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (societyName.isBlank()) {
+                            errorMessage = if (isMarathi) {
+                                "सोसायटीचे नाव आवश्यक आहे."
+                            } else {
+                                "Society name is required."
+                            }
+                        } else {
+                            try {
+                                val existing = editingSociety
+
+                                if (existing == null) {
+                                    database.addSociety(
+                                        societyName,
+                                        registrationNumber,
+                                        address
+                                    )
+                                } else {
+                                    database.updateSociety(
+                                        existing.copy(
+                                            name = societyName.trim(),
+                                            registrationNumber = registrationNumber.trim(),
+                                            address = address.trim()
+                                        )
+                                    )
+                                }
+
+                                refreshSocieties()
+                                showForm = false
+                            } catch (exception: Exception) {
+                                errorMessage = if (isMarathi) {
+                                    "नोंद जतन करता आली नाही."
+                                } else {
+                                    "Could not save the society. Please try again."
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isMarathi) "जतन करा" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForm = false }) {
+                    Text(if (isMarathi) "रद्द करा" else "Cancel")
+                }
+            }
+        )
+    }
+
+    deletingSociety?.let { society ->
+        AlertDialog(
+            onDismissRequest = { deletingSociety = null },
+            title = {
+                Text(if (isMarathi) "सोसायटी हटवायची?" else "Delete Society?")
+            },
+            text = {
+                Text(
+                    if (isMarathi) {
+                        "${society.name} हटवायची आहे का?"
+                    } else {
+                        "Are you sure you want to delete ${society.name}?"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        database.deleteSociety(society.id)
+                        refreshSocieties()
+                        deletingSociety = null
+                    }
+                ) {
+                    Text(if (isMarathi) "हटवा" else "Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingSociety = null }) {
+                    Text(if (isMarathi) "रद्द करा" else "Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PlaceholderScreen(
+    title: String,
+    isMarathi: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text(title, style = MaterialTheme.typography.headlineMedium)
+
         Spacer(Modifier.height(8.dp))
+
         Text(
-            if (isMarathi) "हा विभाग पुढील विकास टप्प्यात तयार केला जाईल."
-            else "This section will be implemented in the next development stage.",
+            if (isMarathi) {
+                "हा विभाग पुढील विकास टप्प्यात तयार केला जाईल."
+            } else {
+                "This section will be implemented in the next development stage."
+            },
             style = MaterialTheme.typography.bodyLarge
         )
     }
