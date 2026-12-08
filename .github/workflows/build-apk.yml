@@ -47,10 +47,14 @@ jobs:
           retention-days: 14
 
       - name: Upload APK to Appetize
+        id: appetize_upload
         uses: appetizeio/github-action-appetize@v1.1.0
         with:
           apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
-          publicKey: ${{ secrets.APPETIZE_PUBLIC_KEY }}
           appFile: app/build/outputs/apk/debug/app-debug.apk
           platform: 'android'
           note: 'Automated GitHub Actions build'
+
+      - name: Show Appetize app key
+        if: steps.appetize_upload.outputs.publicKey != ''
+        run: echo "APPETIZE_PUBLIC_KEY=${{ steps.appetize_upload.outputs.publicKey }}"
