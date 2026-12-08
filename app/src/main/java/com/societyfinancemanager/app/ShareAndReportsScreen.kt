@@ -304,6 +304,7 @@ internal class ShareLedgerDatabase(context: Context) {
             "SELECT COALESCE(SUM(a.amount_paise),0) FROM salary_reconciliation_allocations a JOIN share_transactions s ON s.id = a.salary_transaction_id WHERE s.society_id = ?",
             arrayOf(societyId.toString())
         ).use { it.moveToFirst(); it.getLong(0) }
+        require(reconciledSalary <= salary) { "Reconciliation ledger is inconsistent: matched salary amounts exceed recorded deductions." }
         val membershipBalance = Math.subtractExact(receipts, transfers)
         val shareCapital = Math.subtractExact(Math.addExact(Math.addExact(deposits, transfers), interest), withdrawals)
         require(membershipBalance >= 0L) { "Membership ledger is inconsistent: transfers exceed receipts." }
