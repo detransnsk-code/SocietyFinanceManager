@@ -18,7 +18,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -48,6 +48,7 @@ class SocietyDatabase(context: Context) :
         createLoansTable(db)
         createLoanPaymentsTable(db)
         createShareTransactionsTable(db)
+        createFinancialYearClosingsTable(db)
     }
 
     private fun createLoansTable(db: SQLiteDatabase) {
@@ -115,6 +116,24 @@ class SocietyDatabase(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_share_transactions_society_date ON share_transactions(society_id, transaction_date, id)")
     }
 
+    private fun createFinancialYearClosingsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS financial_year_closings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id INTEGER NOT NULL,
+                financial_year_start INTEGER NOT NULL,
+                closing_date TEXT NOT NULL,
+                transferred_amount_paise INTEGER NOT NULL CHECK (transferred_amount_paise >= 0),
+                created_at INTEGER NOT NULL,
+                UNIQUE(society_id, financial_year_start),
+                FOREIGN KEY (society_id) REFERENCES $TABLE_SOCIETIES($COLUMN_ID)
+                    ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+    }
+
     override fun onUpgrade(
         db: SQLiteDatabase,
         oldVersion: Int,
@@ -128,6 +147,9 @@ class SocietyDatabase(context: Context) :
         }
         if (oldVersion < 4) {
             createShareTransactionsTable(db)
+        }
+        if (oldVersion < 5) {
+            createFinancialYearClosingsTable(db)
         }
     }
 
