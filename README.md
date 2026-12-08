@@ -8,7 +8,7 @@ Offline-first Android application for tracking cooperative-society loans, member
 - Android min SDK 26; target/compile SDK 36
 - Java 17
 - GitHub Actions builds debug and release variants
-- Current app version: 0.74.0 (version code 74)
+- Current app version: 0.76.0 (version code 76)
 
 ## Implemented functionality
 
@@ -20,7 +20,7 @@ Offline-first Android application for tracking cooperative-society loans, member
 - Financial-year membership-to-share transfer workflow (April–March).
 - Salary deduction versus actual society receipt tracking and partial reconciliation allocations.
 - Append-only protections and audit events for selected financial ledger tables.
-- PDF and CSV report export.
+- PDF, CSV and XLSX report export. XLSX values are XML-escaped and invalid XML 1.0 control characters are filtered.
 - English and Marathi UI strings in the current screens.
 
 ## Important accounting limitations
