@@ -1,0 +1,376 @@
+package com.societyfinancemanager.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+
+internal object ShareTransactionType {
+    const val SALARY_DEDUCTION = "SALARY_DEDUCTION"
+    const val MEMBERSHIP_RECEIPT = "MEMBERSHIP_RECEIPT"
+    const val MEMBERSHIP_TO_SHARE = "MEMBERSHIP_TO_SHARE"
+    const val SHARE_DEPOSIT = "SHARE_DEPOSIT"
+    const val SHARE_INTEREST = "SHARE_INTEREST"
+    const val SHARE_WITHDRAWAL = "SHARE_WITHDRAWAL"
+
+    val all = listOf(
+        SALARY_DEDUCTION, MEMBERSHIP_RECEIPT, MEMBERSHIP_TO_SHARE,
+        SHARE_DEPOSIT, SHARE_INTEREST, SHARE_WITHDRAWAL
+    )
+
+    fun label(type: String, marathi: Boolean): String = when (type) {
+        SALARY_DEDUCTION -> if (marathi) "पगारातून कपात (नोंद)" else "Salary deduction (recorded)"
+        MEMBERSHIP_RECEIPT -> if (marathi) "सोसायटीकडून प्रत्यक्ष जमा" else "Actual society receipt"
+        MEMBERSHIP_TO_SHARE -> if (marathi) "सभासद निधी ते भागभांडवल हस्तांतरण" else "Membership-to-share transfer"
+        SHARE_DEPOSIT -> if (marathi) "थेट भागभांडवल जमा" else "Direct share-capital deposit"
+        SHARE_INTEREST -> if (marathi) "भागभांडवल व्याज जमा" else "Share interest credit"
+        SHARE_WITHDRAWAL -> if (marathi) "भागभांडवलातून पैसे काढणे" else "Share-capital withdrawal"
+        else -> type
+    }
+}
+
+internal data class ShareTransaction(
+    val id: Long,
+    val societyId: Long,
+    val date: String,
+    val type: String,
+    val amountPaise: Long,
+    val reference: String,
+    val notes: String
+)
+
+internal data class ShareBalances(
+    val salaryDeductionsPaise: Long,
+    val actualReceiptsPaise: Long,
+    val membershipBalancePaise: Long,
+    val unreconciledDeductionsPaise: Long,
+    val shareCapitalPaise: Long
+)
+
+internal class ShareLedgerDatabase(context: Context) {
+    private val helper = SocietyDatabase(context.applicationContext)
+    private val db: SQLiteDatabase = helper.writableDatabase
+
+    fun addTransaction(
+        societyId: Long,
+        date: String,
+        type: String,
+        amountPaise: Long,
+        reference: String,
+        notes: String
+    ): Long {
+        LocalDate.parse(date)
+        require(type in ShareTransactionType.all)
+        require(amountPaise > 0) { "Amount must be greater than zero." }
+
+        db.beginTransaction()
+        try {
+            val balance = getBalances(societyId)
+            when (type) {
+                ShareTransactionType.MEMBERSHIP_TO_SHARE ->
+                    require(amountPaise <= balance.membershipBalancePaise) {
+                        "Transfer exceeds the available membership balance."
+                    }
+                ShareTransactionType.SHARE_WITHDRAWAL ->
+                    require(amountPaise <= balance.shareCapitalPaise) {
+                        "Withdrawal exceeds the available share capital."
+                    }
+            }
+            val values = ContentValues().apply {
+                put("society_id", societyId)
+                put("transaction_date", date)
+                put("transaction_type", type)
+                put("amount_paise", amountPaise)
+                put("reference", reference.trim())
+                put("notes", notes.trim())
+                put("created_at", System.currentTimeMillis())
+            }
+            val id = db.insertOrThrow("share_transactions", null, values)
+            db.setTransactionSuccessful()
+            return id
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun getTransactions(societyId: Long? = null): List<ShareTransaction> {
+        val result = mutableListOf<ShareTransaction>()
+        db.query(
+            "share_transactions", null,
+            if (societyId == null) null else "society_id = ?",
+            if (societyId == null) null else arrayOf(societyId.toString()),
+            null, null, "transaction_date DESC, id DESC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    ShareTransaction(
+                        cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                        cursor.getLong(cursor.getColumnIndexOrThrow("society_id")),
+                        cursor.getString(cursor.getColumnIndexOrThrow("transaction_date")),
+                        cursor.getString(cursor.getColumnIndexOrThrow("transaction_type")),
+                        cursor.getLong(cursor.getColumnIndexOrThrow("amount_paise")),
+                        cursor.getString(cursor.getColumnIndexOrThrow("reference")),
+                        cursor.getString(cursor.getColumnIndexOrThrow("notes"))
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun getBalances(societyId: Long): ShareBalances {
+        var salary = 0L
+        var receipts = 0L
+        var transfers = 0L
+        var deposits = 0L
+        var interest = 0L
+        var withdrawals = 0L
+        db.rawQuery(
+            "SELECT transaction_type, COALESCE(SUM(amount_paise),0) FROM share_transactions WHERE society_id = ? GROUP BY transaction_type",
+            arrayOf(societyId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                when (cursor.getString(0)) {
+                    ShareTransactionType.SALARY_DEDUCTION -> salary = cursor.getLong(1)
+                    ShareTransactionType.MEMBERSHIP_RECEIPT -> receipts = cursor.getLong(1)
+                    ShareTransactionType.MEMBERSHIP_TO_SHARE -> transfers = cursor.getLong(1)
+                    ShareTransactionType.SHARE_DEPOSIT -> deposits = cursor.getLong(1)
+                    ShareTransactionType.SHARE_INTEREST -> interest = cursor.getLong(1)
+                    ShareTransactionType.SHARE_WITHDRAWAL -> withdrawals = cursor.getLong(1)
+                }
+            }
+        }
+        return ShareBalances(
+            salaryDeductionsPaise = salary,
+            actualReceiptsPaise = receipts,
+            membershipBalancePaise = (receipts - transfers).coerceAtLeast(0L),
+            unreconciledDeductionsPaise = (salary - receipts).coerceAtLeast(0L),
+            shareCapitalPaise = Math.subtractExact(
+                Math.addExact(Math.addExact(deposits, transfers), interest),
+                withdrawals
+            ).coerceAtLeast(0L)
+        )
+    }
+
+    fun close() = helper.close()
+}
+
+private fun money(paise: Long): String =
+    BigDecimal.valueOf(paise, 2).setScale(2, RoundingMode.HALF_UP).toPlainString()
+
+@Composable
+internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val societyDb = remember { SocietyDatabase(context.applicationContext) }
+    val ledger = remember { ShareLedgerDatabase(context.applicationContext) }
+    val societies = remember { mutableStateListOf<Society>() }
+    val transactions = remember { mutableStateListOf<ShareTransaction>() }
+    var selectedSociety by remember { mutableStateOf<Society?>(null) }
+    var showForm by remember { mutableStateOf(false) }
+    var showSocietyPicker by remember { mutableStateOf(false) }
+    var showTypePicker by remember { mutableStateOf(false) }
+    var type by remember { mutableStateOf(ShareTransactionType.SALARY_DEDUCTION) }
+    var date by remember { mutableStateOf(LocalDate.now().toString()) }
+    var amount by remember { mutableStateOf("") }
+    var reference by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+
+    fun refresh() {
+        societies.clear()
+        societies.addAll(societyDb.getAllSocieties())
+        if (selectedSociety == null || societies.none { it.id == selectedSociety?.id }) {
+            selectedSociety = societies.firstOrNull()
+        }
+        transactions.clear()
+        transactions.addAll(ledger.getTransactions(selectedSociety?.id))
+    }
+    LaunchedEffect(Unit) { refresh() }
+
+    val balances = selectedSociety?.let { ledger.getBalances(it.id) }
+    Column(modifier.fillMaxSize().padding(16.dp)) {
+        Text(if (isMarathi) "भागभांडवल व सभासद निधी" else "Shares & Membership", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { showSocietyPicker = true }, modifier = Modifier.fillMaxWidth(), enabled = societies.isNotEmpty()) {
+            Text(selectedSociety?.name ?: if (isMarathi) "सोसायटी निवडा" else "Select society")
+        }
+        if (selectedSociety == null) {
+            Text(if (isMarathi) "प्रथम सोसायटी नोंदवा." else "Add a society first.")
+        } else {
+            balances?.let { b ->
+                SummaryTile(if (isMarathi) "पगार कपात (नोंद)" else "Salary deductions recorded", b.salaryDeductionsPaise)
+                SummaryTile(if (isMarathi) "प्रत्यक्ष सोसायटी जमा" else "Actual society receipts", b.actualReceiptsPaise)
+                SummaryTile(if (isMarathi) "न जुळलेली कपात" else "Unreconciled deductions", b.unreconciledDeductionsPaise)
+                SummaryTile(if (isMarathi) "सभासद निधी शिल्लक" else "Membership balance", b.membershipBalancePaise)
+                SummaryTile(if (isMarathi) "भागभांडवल शिल्लक" else "Share-capital balance", b.shareCapitalPaise)
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                type = ShareTransactionType.SALARY_DEDUCTION
+                date = LocalDate.now().toString()
+                amount = ""; reference = ""; notes = ""; error = ""
+                showForm = true
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (isMarathi) "+ नवीन नोंद जोडा" else "+ Add share transaction")
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(if (isMarathi) "व्यवहार इतिहास" else "Transaction history", style = MaterialTheme.typography.titleMedium)
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(transactions, key = { it.id }) { item ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(ShareTransactionType.label(item.type, isMarathi), style = MaterialTheme.typography.titleSmall)
+                            Text("${item.date}  •  ₹${money(item.amountPaise)}")
+                            if (item.reference.isNotBlank()) Text((if (isMarathi) "संदर्भ: " else "Reference: ") + item.reference)
+                            if (item.notes.isNotBlank()) Text(item.notes, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (transactions.isEmpty()) item { Text(if (isMarathi) "व्यवहार उपलब्ध नाहीत." else "No transactions recorded yet.") }
+            }
+        }
+    }
+
+    if (showForm) {
+        AlertDialog(
+            onDismissRequest = { showForm = false },
+            title = { Text(if (isMarathi) "भागभांडवल व्यवहार" else "Share transaction") },
+            text = {
+                Column(Modifier.height(440.dp).verticalScroll(rememberScrollState())) {
+                    Text(if (isMarathi) "व्यवहार प्रकार" else "Transaction type")
+                    Button(onClick = { showTypePicker = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(ShareTransactionType.label(type, isMarathi))
+                    }
+                    OutlinedTextField(date, { date = it }, label = { Text("Date (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(amount, { amount = it }, label = { Text(if (isMarathi) "रक्कम (₹)" else "Amount (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(reference, { reference = it }, label = { Text(if (isMarathi) "पावती / संदर्भ" else "Receipt / reference") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(notes, { notes = it }, label = { Text(if (isMarathi) "नोंदी" else "Notes") }, modifier = Modifier.fillMaxWidth())
+                    if (type == ShareTransactionType.SALARY_DEDUCTION) Text(if (isMarathi) "ही पगार कपातीची नोंद आहे; प्रत्यक्ष सोसायटी जमा वेगळी नोंदवा." else "This records a salary deduction only. Record the actual society receipt separately.", style = MaterialTheme.typography.bodySmall)
+                    if (type == ShareTransactionType.MEMBERSHIP_TO_SHARE) Text(if (isMarathi) "मार्चअखेर हस्तांतरणासाठी हा व्यवहार वापरा. ही अंतर्गत नोंद आहे; रोख जमा नाही." else "Use this for the March year-end transfer. It is an internal ledger transfer, not a cash deposit.", style = MaterialTheme.typography.bodySmall)
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    try {
+                        val society = selectedSociety ?: error("Select a society.")
+                        val paise = BigDecimal(amount.trim()).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+                        ledger.addTransaction(society.id, LocalDate.parse(date.trim()).toString(), type, paise, reference, notes)
+                        refresh()
+                        showForm = false
+                    } catch (e: Exception) {
+                        error = e.message ?: (if (isMarathi) "व्यवहार जतन करता आला नाही." else "Could not save transaction.")
+                    }
+                }) { Text(if (isMarathi) "जतन करा" else "Save") }
+            },
+            dismissButton = { TextButton(onClick = { showForm = false }) { Text(if (isMarathi) "रद्द करा" else "Cancel") } }
+        )
+    }
+
+    if (showSocietyPicker) {
+        AlertDialog(onDismissRequest = { showSocietyPicker = false }, title = { Text(if (isMarathi) "सोसायटी निवडा" else "Select society") },
+            text = { Column { societies.forEach { s -> TextButton(onClick = { selectedSociety = s; transactions.clear(); transactions.addAll(ledger.getTransactions(s.id)); showSocietyPicker = false }, modifier = Modifier.fillMaxWidth()) { Text(s.name) } } } },
+            confirmButton = { TextButton(onClick = { showSocietyPicker = false }) { Text(if (isMarathi) "बंद" else "Close") } })
+    }
+    if (showTypePicker) {
+        AlertDialog(onDismissRequest = { showTypePicker = false }, title = { Text(if (isMarathi) "व्यवहार प्रकार निवडा" else "Choose transaction type") },
+            text = { Column { ShareTransactionType.all.forEach { t -> TextButton(onClick = { type = t; showTypePicker = false }, modifier = Modifier.fillMaxWidth()) { Text(ShareTransactionType.label(t, isMarathi)) } } } },
+            confirmButton = { TextButton(onClick = { showTypePicker = false }) { Text(if (isMarathi) "बंद" else "Close") } })
+    }
+}
+
+@Composable
+private fun SummaryTile(title: String, paise: Long) {
+    Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, modifier = Modifier.weight(1f))
+            Text("₹${money(paise)}", style = MaterialTheme.typography.titleSmall)
+        }
+    }
+}
+
+@Composable
+internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val societyDb = remember { SocietyDatabase(context.applicationContext) }
+    val ledger = remember { ShareLedgerDatabase(context.applicationContext) }
+    val loanDb = remember { LoanDatabase(context.applicationContext) }
+    val societies = remember { mutableStateListOf<Society>() }
+    val loans = remember { mutableStateListOf<Loan>() }
+    LaunchedEffect(Unit) {
+        societies.clear(); societies.addAll(societyDb.getAllSocieties())
+        loans.clear(); loans.addAll(loanDb.getAllLoans())
+    }
+    val loanBalances = loans.map { loan -> loanDb.getLoanBalance(loan.id) }
+    val totalPrincipal = loanBalances.fold(0L) { total, balance -> Math.addExact(total, balance.principalOutstandingPaise) }
+    val totalLoanPayments = loanBalances.fold(0L) { total, balance ->
+        Math.addExact(total, Math.addExact(balance.totalPrincipalPaidPaise, Math.addExact(balance.totalInterestPaidPaise, balance.totalChargesPaidPaise)))
+    }
+    val allShareBalances = societies.map { it to ledger.getBalances(it.id) }
+    val totalMembership = allShareBalances.fold(0L) { total, pair -> Math.addExact(total, pair.second.membershipBalancePaise) }
+    val totalShareCapital = allShareBalances.fold(0L) { total, pair -> Math.addExact(total, pair.second.shareCapitalPaise) }
+    val totalUnreconciled = allShareBalances.fold(0L) { total, pair -> Math.addExact(total, pair.second.unreconciledDeductionsPaise) }
+
+    LazyColumn(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text(if (isMarathi) "आर्थिक अहवाल" else "Financial Reports", style = MaterialTheme.typography.headlineSmall) }
+        item { SummaryTile(if (isMarathi) "नोंदणीकृत सोसायट्या" else "Registered societies", societies.size.toLong() * 100L) }
+        item { SummaryTile(if (isMarathi) "एकूण कर्जाची मूळ बाकी" else "Total outstanding loan principal", totalPrincipal) }
+        item { SummaryTile(if (isMarathi) "एकूण नोंदवलेले कर्ज भरणे" else "Total recorded loan payments", totalLoanPayments) }
+        item { SummaryTile(if (isMarathi) "सभासद निधी शिल्लक" else "Membership balance", totalMembership) }
+        item { SummaryTile(if (isMarathi) "भागभांडवल शिल्लक" else "Share capital balance", totalShareCapital) }
+        item { SummaryTile(if (isMarathi) "न जुळलेली पगार कपात" else "Unreconciled salary deductions", totalUnreconciled) }
+        item { Text(if (isMarathi) "सोसायटीनुसार तपशील" else "Society-wise summary", style = MaterialTheme.typography.titleMedium) }
+        items(societies, key = { it.id }) { society ->
+            val societyLoans = loans.filter { it.societyId == society.id }
+            val societyPrincipal = societyLoans.fold(0L) { sum, loan -> Math.addExact(sum, loanDb.getLoanBalance(loan.id).principalOutstandingPaise) }
+            val share = ledger.getBalances(society.id)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(society.name, style = MaterialTheme.typography.titleMedium)
+                    Text((if (isMarathi) "कर्ज मूळ बाकी: ₹" else "Loan principal outstanding: ₹") + money(societyPrincipal))
+                    Text((if (isMarathi) "सभासद निधी: ₹" else "Membership balance: ₹") + money(share.membershipBalancePaise))
+                    Text((if (isMarathi) "भागभांडवल: ₹" else "Share capital: ₹") + money(share.shareCapitalPaise))
+                    Text((if (isMarathi) "न जुळलेली कपात: ₹" else "Unreconciled deductions: ₹") + money(share.unreconciledDeductionsPaise))
+                }
+            }
+        }
+        item {
+            Text(
+                if (isMarathi) "टीप: अहवाल सध्या अॅपमध्ये नोंदवलेल्या व्यवहारांवर आधारित आहेत. व्याज/वर्षअखेर हस्तांतरण सोसायटीच्या नियमांनुसार नोंदवा." else "Note: Reports reflect transactions entered in this app. Enter interest credits and year-end transfers according to your society's rules. These are not audited statements.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
