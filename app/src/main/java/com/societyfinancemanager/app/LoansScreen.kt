@@ -53,6 +53,14 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     var months by remember { mutableStateOf("") }
     var emi by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var paymentLoan by remember { mutableStateOf<Loan?>(null) }
+    var paymentDate by remember { mutableStateOf(LocalDate.now().toString()) }
+    var principalPaid by remember { mutableStateOf("") }
+    var interestPaid by remember { mutableStateOf("") }
+    var chargesPaid by remember { mutableStateOf("") }
+    var paymentReference by remember { mutableStateOf("") }
+    var paymentNotes by remember { mutableStateOf("") }
+    var paymentError by remember { mutableStateOf("") }
 
     fun refresh() {
         societies.clear()
@@ -103,7 +111,19 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                             Text((if (isMarathi) "कालावधी: " else "Tenure: ") + loan.tenureMonths + " months")
                             Text((if (isMarathi) "मासिक हप्ता: ₹" else "Monthly instalment: ₹") + BigDecimal.valueOf(loan.monthlyInstallmentPaise, 2).toPlainString())
                             Text(if (loan.status == "ACTIVE") "Active" else "Closed")
+                            val balance = loanDb.getLoanBalance(loan.id)
+                            Text((if (isMarathi) "बाकी मूळ रक्कम: ₹" else "Principal outstanding: ₹") + BigDecimal.valueOf(balance.principalOutstandingPaise, 2).toPlainString())
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = {
+                                    paymentLoan = loan
+                                    paymentDate = LocalDate.now().toString()
+                                    principalPaid = ""
+                                    interestPaid = ""
+                                    chargesPaid = ""
+                                    paymentReference = ""
+                                    paymentNotes = ""
+                                    paymentError = ""
+                                }) { Text(if (isMarathi) "हप्ता नोंदवा" else "Record payment") }
                                 TextButton(onClick = {
                                     editing = loan
                                     chosenSociety = societies.firstOrNull { it.id == loan.societyId }
@@ -178,6 +198,51 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 }) { Text(if (isMarathi) "जतन करा" else "Save") }
             },
             dismissButton = { TextButton(onClick = { formOpen = false }) { Text(if (isMarathi) "रद्द करा" else "Cancel") } }
+        )
+    }
+
+
+    if (paymentLoan != null) {
+        val selected = paymentLoan!!
+        val balance = loanDb.getLoanBalance(selected.id)
+        AlertDialog(
+            onDismissRequest = { paymentLoan = null },
+            title = { Text(if (isMarathi) "कर्ज भरणा" else "Loan payments") },
+            text = {
+                Column(Modifier.height(460.dp).verticalScroll(rememberScrollState())) {
+                    Text((if (isMarathi) "बाकी मूळ रक्कम: ₹" else "Principal outstanding: ₹") + BigDecimal.valueOf(balance.principalOutstandingPaise, 2).toPlainString())
+                    OutlinedTextField(paymentDate, { paymentDate = it }, label = { Text("Payment date (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(principalPaid, { principalPaid = it }, label = { Text(if (isMarathi) "मूळ रक्कम भरली (₹)" else "Principal paid (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(interestPaid, { interestPaid = it }, label = { Text(if (isMarathi) "व्याज भरले (₹)" else "Interest paid (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(chargesPaid, { chargesPaid = it }, label = { Text(if (isMarathi) "दंड / शुल्क भरले (₹)" else "Charges / penalty paid (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(paymentReference, { paymentReference = it }, label = { Text(if (isMarathi) "पावती / संदर्भ" else "Receipt / reference") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(paymentNotes, { paymentNotes = it }, label = { Text(if (isMarathi) "नोंदी" else "Notes") }, modifier = Modifier.fillMaxWidth())
+                    if (paymentError.isNotBlank()) Text(paymentError, color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(10.dp))
+                    Text(if (isMarathi) "मागील भरणे" else "Payment history", style = MaterialTheme.typography.titleMedium)
+                    val history = loanDb.getPayments(selected.id)
+                    if (history.isEmpty()) Text(if (isMarathi) "अद्याप भरणा नोंद नाही." else "No payments recorded.")
+                    history.forEach { payment ->
+                        Text(payment.paymentDate + " • Principal ₹" + BigDecimal.valueOf(payment.principalPaidPaise, 2).toPlainString() + " • Interest ₹" + BigDecimal.valueOf(payment.interestPaidPaise, 2).toPlainString() + " • Charges ₹" + BigDecimal.valueOf(payment.chargesPaidPaise, 2).toPlainString())
+                        if (payment.reference.isNotBlank()) Text("Ref: " + payment.reference, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    try {
+                        fun toPaise(value: String): Long =
+                            if (value.isBlank()) 0L else BigDecimal(value.trim()).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+                        val parsedDate = LocalDate.parse(paymentDate.trim()).toString()
+                        loanDb.addPayment(selected.id, parsedDate, toPaise(principalPaid), toPaise(interestPaid), toPaise(chargesPaid), paymentReference, paymentNotes)
+                        refresh()
+                        paymentLoan = null
+                    } catch (e: Exception) {
+                        paymentError = e.message ?: "Could not save payment."
+                    }
+                }) { Text(if (isMarathi) "भरणा जतन करा" else "Save payment") }
+            },
+            dismissButton = { TextButton(onClick = { paymentLoan = null }) { Text(if (isMarathi) "बंद करा" else "Close") } }
         )
     }
 
