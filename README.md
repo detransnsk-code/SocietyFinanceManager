@@ -1,26 +1,57 @@
 # Society Finance Manager
 
-Starter Android project for an offline-first cooperative society finance application.
+Offline-first Android application for tracking cooperative-society loans, membership deductions and share capital.
 
-## Current contents
-- Kotlin + Jetpack Compose application shell
-- English/Marathi language toggle
-- Dashboard and navigation placeholders
-- GitHub Actions workflow for cloud APK builds
+## Build
 
-## Important
-This is a starter UI only. It does not yet contain real member records, loan calculations,
-PDF extraction, accounting ledgers, encrypted database storage, or production security.
-Do not use it to store real financial data yet.
+- Kotlin, Jetpack Compose and Material 3
+- Android min SDK 26; target/compile SDK 36
+- Java 17
+- GitHub Actions builds debug and release variants
+- Current app version: 0.74.0 (version code 74)
 
-## Cloud APK build
-1. Create a GitHub repository.
-2. Upload the contents of this folder to the repository root.
-3. Open the repository's Actions tab.
-4. Enable GitHub Actions if prompted.
-5. Run the workflow named "Build Android APK" using Run workflow,
-   or push a commit to the main branch.
-6. Open the completed workflow run and download the
-   `Society-Finance-Manager-debug-apk` artifact.
+## Implemented functionality
 
-The workflow produces a debug APK for testing, not a signed production release.
+- Society records and one loan per society.
+- Loan records, principal repayments, payment history and dated interest-rate history.
+- Daily reducing-balance interest estimate using ACT/365 Fixed and dated rate changes.
+- Share and membership transaction ledger.
+- Monthly closing-balance share-interest calculator with dated rates.
+- Financial-year membership-to-share transfer workflow (April–March).
+- Salary deduction versus actual society receipt tracking and partial reconciliation allocations.
+- Append-only protections and audit events for selected financial ledger tables.
+- PDF and CSV report export.
+- English and Marathi UI strings in the current screens.
+
+## Important accounting limitations
+
+This version is still under development and must be tested against each society's actual bylaws and statements before use for financial decisions.
+
+- Loan accrued/unpaid interest is an estimate; it is not yet a fully posted, independently reconciled interest receivable ledger.
+- Penalties, overdue installment schedules and a complete total-payable calculation are not yet implemented.
+- Share-interest calculation can be previewed and posted, but society-specific bylaws, rounding and qualifying-balance rules must be checked before posting.
+- Audit immutability currently covers selected ledger tables; a complete correction/reversal workflow and comprehensive audit coverage are still outstanding.
+- PDF statement extraction/OCR, encrypted database storage, encrypted backup/restore and complete production security hardening are not implemented.
+- Reports summarize recorded app transactions; they are not audited financial statements.
+
+## Data safety
+
+Do not use this development build as the sole or authoritative record of real financial transactions. Keep original salary slips, passbooks and society statements. Verify balances independently and export backups before testing.
+
+## GitHub Actions APKs
+
+Open the repository's Actions tab and select the latest successful Build Android APK run. Artifacts include:
+- Society-Finance-Manager-debug-apk for testing.
+- Society-Finance-Manager-release-apk for the release variant.
+
+A release variant is not necessarily a signed production APK. Configure these repository Actions secrets to sign it:
+- ANDROID_KEYSTORE_BASE64: base64-encoded Java keystore file.
+- ANDROID_KEYSTORE_PASSWORD
+- ANDROID_KEY_ALIAS
+- ANDROID_KEY_PASSWORD
+
+Keep the keystore and passwords private and securely backed up. Losing the signing key can prevent future updates under the same Android application identity. Verify the downloaded APK signature before distributing it.
+
+## Before production release
+
+Complete and test encrypted local database and backup/restore, statement import/OCR with human review, overdue and accrued-interest ledgers, correction/reversal workflows, database migration tests, device testing, accessibility/localization review, and signed release verification.
