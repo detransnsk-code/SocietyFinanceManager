@@ -148,9 +148,13 @@ class LoanDatabase(context: Context) {
         reference: String = "",
         notes: String = ""
     ): Long {
-        require(paymentDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) { "Payment date must be YYYY-MM-DD." }
+        java.time.LocalDate.parse(paymentDate)
         require(principalPaidPaise >= 0 && interestPaidPaise >= 0 && chargesPaidPaise >= 0)
-        require(principalPaidPaise + interestPaidPaise + chargesPaidPaise > 0) { "Enter a payment amount." }
+        val totalPaymentPaise = Math.addExact(
+            Math.addExact(principalPaidPaise, interestPaidPaise),
+            chargesPaidPaise
+        )
+        require(totalPaymentPaise > 0) { "Enter a payment amount." }
         val balance = getLoanBalance(loanId)
         require(principalPaidPaise <= balance.principalOutstandingPaise) { "Principal payment exceeds outstanding principal." }
         val values = ContentValues().apply {
