@@ -8,7 +8,7 @@ Offline-first Android application for tracking cooperative-society loans, member
 - Android min SDK 26; target/compile SDK 36
 - Java 17
 - GitHub Actions builds debug and release variants
-- Current app version: 0.76.0 (version code 76)
+- Current app version: 0.77.0 (version code 77)
 
 ## Implemented functionality
 
@@ -19,7 +19,8 @@ Offline-first Android application for tracking cooperative-society loans, member
 - Monthly closing-balance share-interest calculator with dated rates.
 - Financial-year membership-to-share transfer workflow (April–March).
 - Salary deduction versus actual society receipt tracking and partial reconciliation allocations.
-- Append-only protections and audit events for selected financial ledger tables.
+- Append-only protections and audit events for selected financial ledger tables, with audit events for society and loan master-record changes.
+- AES-256-GCM + PBKDF2-HMAC-SHA256 encrypted backup-payload codec with authenticated decryption tests (codec only; full database backup/restore UI is not yet integrated).
 - PDF, CSV and XLSX report export. XLSX values are XML-escaped and invalid XML 1.0 control characters are filtered.
 - English and Marathi UI strings in the current screens.
 
@@ -31,7 +32,8 @@ This version is still under development and must be tested against each society'
 - Penalties, overdue installment schedules and a complete total-payable calculation are not yet implemented.
 - Share-interest calculation can be previewed and posted, but society-specific bylaws, rounding and qualifying-balance rules must be checked before posting.
 - Audit immutability currently covers selected ledger tables; a complete correction/reversal workflow and comprehensive audit coverage are still outstanding.
-- PDF statement extraction/OCR, encrypted database storage, encrypted backup/restore and complete production security hardening are not implemented.
+- The live SQLite database is still not encrypted at rest. The encrypted backup codec is not yet wired to a safe database snapshot, file picker, restore flow or recovery verification.
+- PDF statement extraction/OCR, correction/reversal UI, full overdue-installment ledger and complete production security hardening are not implemented.
 - Reports summarize recorded app transactions; they are not audited financial statements.
 
 ## Data safety
