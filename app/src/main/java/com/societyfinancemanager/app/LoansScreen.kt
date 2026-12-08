@@ -61,6 +61,10 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     var paymentReference by remember { mutableStateOf("") }
     var paymentNotes by remember { mutableStateOf("") }
     var paymentError by remember { mutableStateOf("") }
+    var rateLoan by remember { mutableStateOf<Loan?>(null) }
+    var rateEffectiveDate by remember { mutableStateOf(LocalDate.now().toString()) }
+    var newAnnualRate by remember { mutableStateOf("") }
+    var rateError by remember { mutableStateOf("") }
 
     fun refresh() {
         societies.clear()
@@ -113,10 +117,35 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                             Text(if (loan.status == "ACTIVE") "Active" else "Closed")
                             val balance = loanDb.getLoanBalance(loan.id)
                             Text((if (isMarathi) "बाकी मूळ रक्कम: ₹" else "Principal outstanding: ₹") + BigDecimal.valueOf(balance.principalOutstandingPaise, 2).toPlainString())
-                            val estimatedMonthlyInterest = LoanInterestCalculator.oneMonthInterestPaise(balance.principalOutstandingPaise, loan.annualInterestRate)
+                            val accruedInterestPreview = runCatching {
+                                val todayExclusive = LocalDate.now().plusDays(1)
+                                DailyLoanInterestCalculator.accruedInterestWithRateHistoryPaise(
+                                    loan.principalAmountPaise,
+                                    LocalDate.parse(loan.sanctionDate),
+                                    todayExclusive,
+                                    loanDb.getLoanRateHistory(loan.id).map {
+                                        LoanInterestRateChange(it.effectiveFrom, it.annualRatePercent)
+                                    },
+                                    loanDb.getPayments(loan.id).mapNotNull { payment ->
+                                        val paidDate = LocalDate.parse(payment.paymentDate)
+                                        if (payment.principalPaidPaise > 0L && !paidDate.isBefore(LocalDate.parse(loan.sanctionDate)) && paidDate.isBefore(todayExclusive)) {
+                                            PrincipalReduction(paidDate, payment.principalPaidPaise)
+                                        } else null
+                                    }
+                                )
+                            }.getOrNull()
+                            if (accruedInterestPreview != null) {
+                                Text((if (isMarathi) "मंजुरीपासून अंदाजे जमा व्याज: ₹" else "Estimated accrued interest since sanction: ₹") + BigDecimal.valueOf(accruedInterestPreview, 2).toPlainString())
+                            }
                             Text((if (isMarathi) "अंदाजे एका महिन्याचे व्याज: ₹" else "Estimated one-month interest: ₹") + BigDecimal.valueOf(estimatedMonthlyInterest, 2).toPlainString(), style = MaterialTheme.typography.bodySmall)
                             Text(if (isMarathi) "हा अंदाज आहे. प्रत्यक्ष व्याज सोसायटीच्या दैनंदिन शिल्लक व राउंडिंग नियमांनुसार बदलू शकते." else "Estimate only. Actual interest may differ under the society’s daily-balance and rounding rules.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = {
+                                    rateLoan = loan
+                                    rateEffectiveDate = LocalDate.now().toString()
+                                    newAnnualRate = ""
+                                    rateError = ""
+                                }) { Text(if (isMarathi) "दर बदल" else "Change rate") }
                                 TextButton(onClick = {
                                     paymentLoan = loan
                                     paymentDate = LocalDate.now().toString()
@@ -204,6 +233,53 @@ internal fun LoansScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         )
     }
 
+
+    if (rateLoan != null) {
+        val selectedRateLoan = rateLoan!!
+        val history = loanDb.getLoanRateHistory(selectedRateLoan.id)
+        AlertDialog(
+            onDismissRequest = { rateLoan = null },
+            title = { Text(if (isMarathi) "व्याजदर इतिहास" else "Loan interest-rate history") },
+            text = {
+                Column(Modifier.height(420.dp).verticalScroll(rememberScrollState())) {
+                    Text(if (isMarathi) "नवीन दर प्रभावी दिनांकापासून लागू होईल. जुने दर बदलले जाणार नाहीत." else "A new rate applies from its effective date. Existing rate history is never overwritten.")
+                    history.forEach { item ->
+                        Text("${item.effectiveFrom} • ${item.annualRatePercent}%")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        rateEffectiveDate,
+                        { rateEffectiveDate = it },
+                        label = { Text(if (isMarathi) "प्रभावी दिनांक (YYYY-MM-DD)" else "Effective date (YYYY-MM-DD)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        newAnnualRate,
+                        { newAnnualRate = it },
+                        label = { Text(if (isMarathi) "नवीन वार्षिक दर (%)" else "New annual rate (%)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    if (rateError.isNotBlank()) Text(rateError, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    try {
+                        loanDb.addLoanRateChange(selectedRateLoan.id, LocalDate.parse(rateEffectiveDate.trim()).toString(), newAnnualRate)
+                        refresh()
+                        rateLoan = null
+                    } catch (e: Exception) {
+                        rateError = e.message ?: "Could not save rate change."
+                    }
+                }) { Text(if (isMarathi) "दर जतन करा" else "Save rate") }
+            },
+            dismissButton = {
+                TextButton(onClick = { rateLoan = null }) { Text(if (isMarathi) "बंद करा" else "Close") }
+            }
+        )
+    }
 
     if (paymentLoan != null) {
         val selected = paymentLoan!!
