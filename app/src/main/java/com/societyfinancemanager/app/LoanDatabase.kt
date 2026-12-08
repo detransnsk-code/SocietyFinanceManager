@@ -62,6 +62,20 @@ class LoanDatabase(context: Context) {
         database.beginTransaction()
         try {
             val loanId = database.insertOrThrow("loans", null, values)
+            val shareDeductionPaise = LoanShareDeductionCalculator.calculateShareDeductionPaise(loan.principalAmountPaise)
+            if (shareDeductionPaise > 0L) {
+                val shareValues = ContentValues().apply {
+                    put("society_id", loan.societyId)
+                    put("transaction_date", loan.sanctionDate)
+                    put("transaction_type", ShareTransactionType.LOAN_SHARE_DEDUCTION)
+                    put("amount_paise", shareDeductionPaise)
+                    put("reference", "Loan " + loan.loanAccountNumber.trim() + " - 10% compulsory share")
+                    put("notes", "Automatically diverted at loan sanction. Sanctioned principal paise=" + loan.principalAmountPaise + "; net disbursement paise=" + Math.subtractExact(loan.principalAmountPaise, shareDeductionPaise) + ".")
+                    put("created_at", System.currentTimeMillis())
+                    put("source_loan_id", loanId)
+                }
+                database.insertOrThrow("share_transactions", null, shareValues)
+            }
             val rateValues = ContentValues().apply {
                 put("loan_id", loanId)
                 put("effective_from", loan.sanctionDate)
@@ -75,6 +89,13 @@ class LoanDatabase(context: Context) {
             database.endTransaction()
         }
     }
+
+    /** Null means this legacy loan predates compulsory-share tracking. */
+    fun getLoanShareDeductionPaise(loanId: Long): Long? =
+        database.rawQuery(
+            "SELECT amount_paise FROM share_transactions WHERE source_loan_id = ? AND transaction_type = ? LIMIT 1",
+            arrayOf(loanId.toString(), ShareTransactionType.LOAN_SHARE_DEDUCTION)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
 
     fun addLoanRateChange(loanId: Long, effectiveFrom: String, annualRatePercent: String): Long {
         val effectiveDate = java.time.LocalDate.parse(effectiveFrom)
