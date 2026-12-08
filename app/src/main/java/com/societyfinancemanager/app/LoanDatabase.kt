@@ -222,26 +222,41 @@ class LoanDatabase(context: Context) {
         reference: String = "",
         notes: String = ""
     ): Long {
-        java.time.LocalDate.parse(paymentDate)
+        val parsedPaymentDate = java.time.LocalDate.parse(paymentDate)
         require(principalPaidPaise >= 0 && interestPaidPaise >= 0 && chargesPaidPaise >= 0)
         val totalPaymentPaise = Math.addExact(
             Math.addExact(principalPaidPaise, interestPaidPaise),
             chargesPaidPaise
         )
         require(totalPaymentPaise > 0) { "Enter a payment amount." }
-        val balance = getLoanBalance(loanId)
-        require(principalPaidPaise <= balance.principalOutstandingPaise) { "Principal payment exceeds outstanding principal." }
-        val values = ContentValues().apply {
-            put("loan_id", loanId)
-            put("payment_date", paymentDate)
-            put("principal_paid_paise", principalPaidPaise)
-            put("interest_paid_paise", interestPaidPaise)
-            put("charges_paid_paise", chargesPaidPaise)
-            put("reference", reference.trim())
-            put("notes", notes.trim())
-            put("created_at", System.currentTimeMillis())
+        database.beginTransaction()
+        try {
+            val sanctionDate = database.rawQuery(
+                "SELECT sanction_date FROM loans WHERE id = ?",
+                arrayOf(loanId.toString())
+            ).use { cursor ->
+                check(cursor.moveToFirst()) { "Loan not found." }
+                java.time.LocalDate.parse(cursor.getString(0))
+            }
+            require(!parsedPaymentDate.isBefore(sanctionDate)) { "Payment date cannot be before the loan sanction date." }
+            val balance = getLoanBalance(loanId)
+            require(principalPaidPaise <= balance.principalOutstandingPaise) { "Principal payment exceeds outstanding principal." }
+            val values = ContentValues().apply {
+                put("loan_id", loanId)
+                put("payment_date", paymentDate)
+                put("principal_paid_paise", principalPaidPaise)
+                put("interest_paid_paise", interestPaidPaise)
+                put("charges_paid_paise", chargesPaidPaise)
+                put("reference", reference.trim())
+                put("notes", notes.trim())
+                put("created_at", System.currentTimeMillis())
+            }
+            val id = database.insertOrThrow("loan_payments", null, values)
+            database.setTransactionSuccessful()
+            return id
+        } finally {
+            database.endTransaction()
         }
-        return database.insertOrThrow("loan_payments", null, values)
     }
 
     fun getPayments(loanId: Long): List<LoanPayment> {
@@ -276,8 +291,9 @@ class LoanDatabase(context: Context) {
             arrayOf(loanId.toString())
         ).use { cursor ->
             check(cursor.moveToFirst()) { "Loan not found." }
-            principal = (cursor.getLong(0) - cursor.getLong(1)).coerceAtLeast(0)
             val principalPaid = cursor.getLong(1)
+            require(principalPaid <= cursor.getLong(0)) { "Recorded principal payments exceed the sanctioned principal. Review the payment ledger." }
+            principal = Math.subtractExact(cursor.getLong(0), principalPaid)
             interest = cursor.getLong(2)
             charges = cursor.getLong(3)
             return LoanBalance(principal, principalPaid, interest, charges)
