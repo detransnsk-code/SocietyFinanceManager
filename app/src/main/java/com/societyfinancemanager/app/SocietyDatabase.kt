@@ -20,7 +20,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 8
+        private const val DATABASE_VERSION = 9
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -48,6 +48,7 @@ class SocietyDatabase(context: Context) :
             """.trimIndent()
         )
         createLoansTable(db)
+        createLoanRateHistoryTable(db)
         createLoanPaymentsTable(db)
         createShareTransactionsTable(db)
         createFinancialYearClosingsTable(db)
@@ -118,6 +119,23 @@ class SocietyDatabase(context: Context) :
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_share_transactions_society_date ON share_transactions(society_id, transaction_date, id)")
+    }
+
+    private fun createLoanRateHistoryTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS loan_rate_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                loan_id INTEGER NOT NULL,
+                effective_from TEXT NOT NULL,
+                annual_rate_percent TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE(loan_id, effective_from),
+                FOREIGN KEY (loan_id) REFERENCES loans(id) ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_loan_rate_history_loan_date ON loan_rate_history(loan_id, effective_from, id)")
     }
 
     private fun createFinancialYearClosingsTable(db: SQLiteDatabase) {
@@ -276,6 +294,14 @@ class SocietyDatabase(context: Context) :
         }
         if (oldVersion < 8) {
             createAuditLogAndTriggers(db)
+        }
+        if (oldVersion < 9) {
+            createLoanRateHistoryTable(db)
+            db.execSQL(\"\"\"
+                INSERT OR IGNORE INTO loan_rate_history(loan_id, effective_from, annual_rate_percent, created_at)
+                SELECT id, sanction_date, annual_interest_rate, CAST(strftime('%s','now') AS INTEGER) * 1000
+                FROM loans
+            \"\"\".trimIndent())
         }
     }
 
