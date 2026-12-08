@@ -4,7 +4,6 @@ package com.societyfinancemanager.app
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
 
 data class Loan(
     val id: Long,
@@ -19,30 +18,21 @@ data class Loan(
     val status: String
 )
 
-class LoanDatabase(context: Context) :
-    SQLiteOpenHelper(
-        context,
-        "society_manager.db",
-        null,
-        2
-    ) {
+class LoanDatabase(context: Context) {
 
-    override fun onCreate(db: SQLiteDatabase) {
-        createLoanTable(db)
+    private val database: SQLiteDatabase =
+        context.openOrCreateDatabase(
+            "society_manager.db",
+            Context.MODE_PRIVATE,
+            null
+        )
+
+    init {
+        createLoanTable()
     }
 
-    override fun onUpgrade(
-        db: SQLiteDatabase,
-        oldVersion: Int,
-        newVersion: Int
-    ) {
-        if (oldVersion < 2) {
-            createLoanTable(db)
-        }
-    }
-
-    private fun createLoanTable(db: SQLiteDatabase) {
-        db.execSQL(
+    private fun createLoanTable() {
+        database.execSQL(
             """
             CREATE TABLE IF NOT EXISTS loans (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,13 +71,13 @@ class LoanDatabase(context: Context) :
             put("status", loan.status)
         }
 
-        return writableDatabase.insertOrThrow("loans", null, values)
+        return database.insertOrThrow("loans", null, values)
     }
 
     fun getLoansForSociety(societyId: Long): List<Loan> {
         val result = mutableListOf<Loan>()
 
-        readableDatabase.query(
+        database.query(
             "loans",
             null,
             "society_id = ?",
@@ -97,20 +87,7 @@ class LoanDatabase(context: Context) :
             "id DESC"
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                result.add(
-                    Loan(
-                        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
-                        societyId = cursor.getLong(cursor.getColumnIndexOrThrow("society_id")),
-                        loanAccountNumber = cursor.getString(cursor.getColumnIndexOrThrow("loan_account_number")),
-                        loanType = cursor.getString(cursor.getColumnIndexOrThrow("loan_type")),
-                        sanctionDate = cursor.getString(cursor.getColumnIndexOrThrow("sanction_date")),
-                        principalAmountPaise = cursor.getLong(cursor.getColumnIndexOrThrow("principal_amount_paise")),
-                        annualInterestRate = cursor.getString(cursor.getColumnIndexOrThrow("annual_interest_rate")),
-                        tenureMonths = cursor.getInt(cursor.getColumnIndexOrThrow("tenure_months")),
-                        monthlyInstallmentPaise = cursor.getLong(cursor.getColumnIndexOrThrow("monthly_installment_paise")),
-                        status = cursor.getString(cursor.getColumnIndexOrThrow("status"))
-                    )
-                )
+                result.add(cursor.toLoan())
             }
         }
 
@@ -120,7 +97,7 @@ class LoanDatabase(context: Context) :
     fun getAllLoans(): List<Loan> {
         val result = mutableListOf<Loan>()
 
-        readableDatabase.query(
+        database.query(
             "loans",
             null,
             null,
@@ -130,20 +107,7 @@ class LoanDatabase(context: Context) :
             "id DESC"
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                result.add(
-                    Loan(
-                        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
-                        societyId = cursor.getLong(cursor.getColumnIndexOrThrow("society_id")),
-                        loanAccountNumber = cursor.getString(cursor.getColumnIndexOrThrow("loan_account_number")),
-                        loanType = cursor.getString(cursor.getColumnIndexOrThrow("loan_type")),
-                        sanctionDate = cursor.getString(cursor.getColumnIndexOrThrow("sanction_date")),
-                        principalAmountPaise = cursor.getLong(cursor.getColumnIndexOrThrow("principal_amount_paise")),
-                        annualInterestRate = cursor.getString(cursor.getColumnIndexOrThrow("annual_interest_rate")),
-                        tenureMonths = cursor.getInt(cursor.getColumnIndexOrThrow("tenure_months")),
-                        monthlyInstallmentPaise = cursor.getLong(cursor.getColumnIndexOrThrow("monthly_installment_paise")),
-                        status = cursor.getString(cursor.getColumnIndexOrThrow("status"))
-                    )
-                )
+                result.add(cursor.toLoan())
             }
         }
 
@@ -151,13 +115,13 @@ class LoanDatabase(context: Context) :
     }
 
     fun updateLoanStatus(loanId: Long, status: String): Int {
-        require(status in listOf("ACTIVE", "CLOSED"))
+        require(status == "ACTIVE" || status == "CLOSED")
 
         val values = ContentValues().apply {
             put("status", status)
         }
 
-        return writableDatabase.update(
+        return database.update(
             "loans",
             values,
             "id = ?",
@@ -166,6 +130,21 @@ class LoanDatabase(context: Context) :
     }
 
     fun closeDatabase() {
-        close()
+        database.close()
+    }
+
+    private fun android.database.Cursor.toLoan(): Loan {
+        return Loan(
+            id = getLong(getColumnIndexOrThrow("id")),
+            societyId = getLong(getColumnIndexOrThrow("society_id")),
+            loanAccountNumber = getString(getColumnIndexOrThrow("loan_account_number")),
+            loanType = getString(getColumnIndexOrThrow("loan_type")),
+            sanctionDate = getString(getColumnIndexOrThrow("sanction_date")),
+            principalAmountPaise = getLong(getColumnIndexOrThrow("principal_amount_paise")),
+            annualInterestRate = getString(getColumnIndexOrThrow("annual_interest_rate")),
+            tenureMonths = getInt(getColumnIndexOrThrow("tenure_months")),
+            monthlyInstallmentPaise = getLong(getColumnIndexOrThrow("monthly_installment_paise")),
+            status = getString(getColumnIndexOrThrow("status"))
+        )
     }
 }
