@@ -20,7 +20,7 @@ class SocietyDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "society_manager.db"
-        private const val DATABASE_VERSION = 12
+        private const val DATABASE_VERSION = 13
 
         private const val TABLE_SOCIETIES = "societies"
         private const val COLUMN_ID = "id"
@@ -56,6 +56,7 @@ class SocietyDatabase(context: Context) :
         createAuditLogAndTriggers(db)
         createLoanRateHistoryAuditTriggers(db)
         createSocietyShareInterestTables(db)
+        createMembershipScheduleTables(db)
         createCoreRecordAuditTriggers(db)
     }
 
@@ -418,6 +419,35 @@ class SocietyDatabase(context: Context) :
         """.trimIndent())
     }
 
+
+    private fun createMembershipScheduleTables(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS membership_monthly_amount_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id INTEGER NOT NULL,
+                effective_month TEXT NOT NULL,
+                amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+                created_at INTEGER NOT NULL,
+                UNIQUE(society_id, effective_month),
+                FOREIGN KEY (society_id) REFERENCES $TABLE_SOCIETIES($COLUMN_ID) ON DELETE RESTRICT
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_membership_amount_history ON membership_monthly_amount_history(society_id, effective_month)")
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS membership_monthly_deductions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                society_id INTEGER NOT NULL,
+                deduction_month TEXT NOT NULL,
+                amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+                transaction_id INTEGER NOT NULL UNIQUE,
+                created_at INTEGER NOT NULL,
+                UNIQUE(society_id, deduction_month),
+                FOREIGN KEY (society_id) REFERENCES $TABLE_SOCIETIES($COLUMN_ID) ON DELETE RESTRICT,
+                FOREIGN KEY (transaction_id) REFERENCES share_transactions(id) ON DELETE RESTRICT
+            )
+        """.trimIndent())
+    }
+
     override fun onUpgrade(
         db: SQLiteDatabase,
         oldVersion: Int,
@@ -462,6 +492,7 @@ class SocietyDatabase(context: Context) :
             db.execSQL("ALTER TABLE share_transactions ADD COLUMN source_loan_id INTEGER REFERENCES loans(id) ON DELETE RESTRICT")
             db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_share_transactions_source_loan ON share_transactions(source_loan_id) WHERE source_loan_id IS NOT NULL")
         }
+        if (oldVersion < 13) createMembershipScheduleTables(db)
     }
 
     fun getRecentAuditEvents(limit: Int = 50): List<AuditEvent> {
