@@ -85,6 +85,7 @@ internal data class ShareTransaction(
 
 internal data class ShareBalances(
     val salaryDeductionsPaise: Long,
+    val monthlyMembershipDeductionsPaise: Long,
     val actualReceiptsPaise: Long,
     val membershipBalancePaise: Long,
     val unreconciledDeductionsPaise: Long,
@@ -464,6 +465,7 @@ internal class ShareLedgerDatabase(context: Context) {
     fun getBalances(societyId: Long): ShareBalances {
         var salary = 0L
         var receipts = 0L
+        var monthlyMembership = 0L
         var transfers = 0L
         var deposits = 0L
         var interest = 0L
@@ -477,6 +479,7 @@ internal class ShareLedgerDatabase(context: Context) {
                 when (cursor.getString(0)) {
                     ShareTransactionType.SALARY_DEDUCTION -> salary = cursor.getLong(1)
                     ShareTransactionType.MEMBERSHIP_RECEIPT -> receipts = cursor.getLong(1)
+                    ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION -> monthlyMembership = cursor.getLong(1)
                     ShareTransactionType.MEMBERSHIP_TO_SHARE -> transfers = cursor.getLong(1)
                     ShareTransactionType.SHARE_DEPOSIT -> deposits = cursor.getLong(1)
                     ShareTransactionType.SHARE_INTEREST -> interest = cursor.getLong(1)
@@ -490,7 +493,7 @@ internal class ShareLedgerDatabase(context: Context) {
             arrayOf(societyId.toString())
         ).use { it.moveToFirst(); it.getLong(0) }
         require(reconciledSalary <= salary) { "Reconciliation ledger is inconsistent: matched salary amounts exceed recorded deductions." }
-        val membershipBalance = Math.subtractExact(receipts, transfers)
+        val membershipBalance = Math.subtractExact(Math.addExact(receipts, monthlyMembership), transfers)
         val shareCapital = Math.subtractExact(
             Math.addExact(Math.addExact(Math.addExact(deposits, transfers), interest), loanShareDeductions),
             withdrawals
@@ -499,6 +502,7 @@ internal class ShareLedgerDatabase(context: Context) {
         require(shareCapital >= 0L) { "Share ledger is inconsistent: withdrawals exceed available share capital." }
         return ShareBalances(
             salaryDeductionsPaise = salary,
+            monthlyMembershipDeductionsPaise = monthlyMembership,
             actualReceiptsPaise = receipts,
             membershipBalancePaise = membershipBalance,
             unreconciledDeductionsPaise = Math.subtractExact(salary, reconciledSalary),
@@ -590,6 +594,7 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             balances?.let { b ->
                 SummaryTile(if (isMarathi) "पगार कपात (नोंद)" else "Salary deductions recorded", b.salaryDeductionsPaise)
+                SummaryTile(if (isMarathi) "मासिक सभासद कपात" else "Monthly membership deductions", b.monthlyMembershipDeductionsPaise)
                 SummaryTile(if (isMarathi) "प्रत्यक्ष सोसायटी जमा" else "Actual society receipts", b.actualReceiptsPaise)
                 SummaryTile(if (isMarathi) "न जुळलेली कपात" else "Unreconciled deductions", b.unreconciledDeductionsPaise)
                 SummaryTile(if (isMarathi) "सभासद निधी शिल्लक" else "Membership balance", b.membershipBalancePaise)
