@@ -878,7 +878,7 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
 
     if (showSocietyPicker) {
         AlertDialog(onDismissRequest = { showSocietyPicker = false }, title = { Text(if (isMarathi) "सोसायटी निवडा" else "Select society") },
-            text = { Column { societies.forEach { s -> TextButton(onClick = { selectedSociety = s; transactions.clear(); transactions.addAll(ledger.getTransactions(s.id)); showSocietyPicker = false }, modifier = Modifier.fillMaxWidth()) { Text(s.name) } } } },
+            text = { Column { societies.forEach { s -> TextButton(onClick = { selectedSociety = s; transactions.clear(); transactions.addAll(ledger.getTransactions(s.id)); val configured = ledger.getLatestMonthlyMembershipAmount(s.id); monthlyMembershipAmount = configured?.second?.let { money(it) } ?: ""; val nextMonth = LocalDate.now().withDayOfMonth(1).plusMonths(1); val afterConfigured = configured?.first?.let { LocalDate.parse(it).plusMonths(1) } ?: nextMonth; monthlyMembershipEffectiveMonth = maxOf(nextMonth, afterConfigured).toString(); error = ""; showSocietyPicker = false }, modifier = Modifier.fillMaxWidth()) { Text(s.name) } } } },
             confirmButton = { TextButton(onClick = { showSocietyPicker = false }) { Text(if (isMarathi) "बंद" else "Close") } })
     }
     if (showTypePicker) {
