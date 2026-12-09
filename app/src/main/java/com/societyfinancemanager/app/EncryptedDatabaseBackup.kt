@@ -19,7 +19,7 @@ internal object EncryptedDatabaseBackup {
     private const val DATABASE_NAME = "society_manager.db"
     private const val PENDING_RESTORE_NAME = "society_manager.restore.pending"
     private const val MAX_BACKUP_BYTES = 256 * 1024 * 1024
-    private const val CURRENT_SCHEMA_VERSION = 12
+    private const val CURRENT_SCHEMA_VERSION = 13
 
     fun createBackup(context: Context, destination: Uri, password: CharArray) {
         val databaseFile = context.getDatabasePath(DATABASE_NAME)
