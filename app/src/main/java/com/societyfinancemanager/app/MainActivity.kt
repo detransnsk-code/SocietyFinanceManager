@@ -57,6 +57,14 @@ import androidx.compose.ui.unit.dp
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Apply a validated restore before any screen creates SQLiteOpenHelper instances.
+        EncryptedDatabaseBackup.applyPendingRestore(applicationContext)?.let { error ->
+            Toast.makeText(
+                applicationContext,
+                "Backup restore was not applied: $error",
+                Toast.LENGTH_LONG
+            ).show()
+        }
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
