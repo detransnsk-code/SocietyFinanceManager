@@ -539,6 +539,8 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     var type by remember { mutableStateOf(ShareTransactionType.SALARY_DEDUCTION) }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var amount by remember { mutableStateOf("") }
+    var monthlyMembershipAmount by remember { mutableStateOf("") }
+    var monthlyMembershipEffectiveMonth by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
     var reference by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -548,6 +550,9 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         societies.addAll(societyDb.getAllSocieties())
         if (selectedSociety == null || societies.none { it.id == selectedSociety?.id }) {
             selectedSociety = societies.firstOrNull()
+        }
+        selectedSociety?.let { society ->
+            runCatching { ledger.generateMonthlyMembershipDeductions(society.id) }
         }
         transactions.clear()
         transactions.addAll(ledger.getTransactions(selectedSociety?.id))
@@ -564,6 +569,25 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         if (selectedSociety == null) {
             Text(if (isMarathi) "प्रथम सोसायटी नोंदवा." else "Add a society first.")
         } else {
+            val configuredMembership = selectedSociety?.let { ledger.getLatestMonthlyMembershipAmount(it.id) }
+            if (configuredMembership != null && monthlyMembershipAmount.isBlank()) monthlyMembershipAmount = money(configuredMembership.second)
+            Text(if (isMarathi) "मासिक सभासद वर्गणी" else "Monthly membership amount", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(monthlyMembershipAmount, { monthlyMembershipAmount = it }, label = { Text(if (isMarathi) "मासिक रक्कम (₹)" else "Monthly amount (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(monthlyMembershipEffectiveMonth, { monthlyMembershipEffectiveMonth = it }, label = { Text(if (isMarathi) "लागू महिना (YYYY-MM-DD)" else "Effective month (YYYY-MM-DD; use first day)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Text(if (isMarathi) "नवीन रक्कम दिलेल्या महिन्यापासून लागू होईल. मागील महिने भरण्यासाठी सुरुवातीचा महिना निवडा." else "A changed amount applies from the effective month. To enter previous deductions, set the first effective month and save; missing months will be filled automatically.", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = {
+                try {
+                    val society = selectedSociety ?: throw IllegalArgumentException("Select a society.")
+                    val month = LocalDate.parse(monthlyMembershipEffectiveMonth.trim()).withDayOfMonth(1).toString()
+                    val paise = BigDecimal(monthlyMembershipAmount.trim()).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+                    ledger.setMonthlyMembershipAmount(society.id, month, paise)
+                    val created = ledger.generateMonthlyMembershipDeductions(society.id)
+                    transactions.clear(); transactions.addAll(ledger.getTransactions(society.id))
+                    Toast.makeText(context, "$created monthly deduction(s) added.", Toast.LENGTH_LONG).show()
+                    monthlyMembershipEffectiveMonth = LocalDate.now().withDayOfMonth(1).toString()
+                } catch (e: Exception) { error = e.message ?: "Could not save monthly membership amount." }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (isMarathi) "मासिक रक्कम जतन करा व कपाती नोंदवा" else "Save amount and create missing monthly deductions") }
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             balances?.let { b ->
                 SummaryTile(if (isMarathi) "पगार कपात (नोंद)" else "Salary deductions recorded", b.salaryDeductionsPaise)
                 SummaryTile(if (isMarathi) "प्रत्यक्ष सोसायटी जमा" else "Actual society receipts", b.actualReceiptsPaise)
@@ -887,11 +911,9 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     val loanDb = remember { LoanDatabase(context.applicationContext) }
     val societies = remember { mutableStateListOf<Society>() }
     val loans = remember { mutableStateListOf<Loan>() }
-    val auditEvents = remember { mutableStateListOf<AuditEvent>() }
     LaunchedEffect(Unit) {
         societies.clear(); societies.addAll(societyDb.getAllSocieties())
         loans.clear(); loans.addAll(loanDb.getAllLoans())
-        auditEvents.clear(); auditEvents.addAll(societyDb.getRecentAuditEvents(25))
     }
     val loanBalances = loans.map { loan -> loanDb.getLoanBalance(loan.id) }
     val totalPrincipal = loanBalances.fold(0L) { total, balance -> Math.addExact(total, balance.principalOutstandingPaise) }
@@ -918,9 +940,6 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             add("${society.name} | loan principal INR ${money(loans.filter { it.societyId == society.id }.fold(0L) { sum, loan -> Math.addExact(sum, loanDb.getLoanBalance(loan.id).principalOutstandingPaise) })} | membership INR ${money(share.membershipBalancePaise)} | share capital INR ${money(share.shareCapitalPaise)} | unreconciled deductions INR ${money(share.unreconciledDeductionsPaise)}")
         }
         add("")
-        add("Recent audit trail")
-        auditEvents.forEach { add("${it.eventDate} | ${it.entityType} #${it.entityId} | ${it.action} | ${it.details}") }
-        add("")
         add("Disclaimer: This report reflects records entered in the app and is not an audited statement.")
     }
     val csvRows = buildList {
@@ -938,7 +957,6 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             add(listOf("Society", society.name, "Share capital (INR)", money(share.shareCapitalPaise)))
             add(listOf("Society", society.name, "Unreconciled deductions (INR)", money(share.unreconciledDeductionsPaise)))
         }
-        auditEvents.forEach { add(listOf("Audit", it.eventDate, "${it.entityType} #${it.entityId} ${it.action}", it.details)) }
     }
     val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) runCatching { exportReportsPdf(context, uri, reportLines) }
@@ -990,16 +1008,6 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                     Text((if (isMarathi) "सभासद निधी: ₹" else "Membership balance: ₹") + money(share.membershipBalancePaise))
                     Text((if (isMarathi) "भागभांडवल: ₹" else "Share capital: ₹") + money(share.shareCapitalPaise))
                     Text((if (isMarathi) "न जुळलेली कपात: ₹" else "Unreconciled deductions: ₹") + money(share.unreconciledDeductionsPaise))
-                }
-            }
-        }
-        item { Text(if (isMarathi) "अलीकडील लेखापरीक्षण नोंदी" else "Recent audit trail", style = MaterialTheme.typography.titleMedium) }
-        items(auditEvents, key = { it.id }) { event ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("${event.entityType} #${event.entityId} • ${event.action}", style = MaterialTheme.typography.titleSmall)
-                    Text(event.eventDate, style = MaterialTheme.typography.bodySmall)
-                    Text(event.details, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
