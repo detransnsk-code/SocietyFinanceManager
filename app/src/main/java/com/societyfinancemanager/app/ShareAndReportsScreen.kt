@@ -47,6 +47,7 @@ import java.util.zip.ZipOutputStream
 
 internal object ShareTransactionType {
     const val SALARY_DEDUCTION = "SALARY_DEDUCTION"
+    const val MONTHLY_MEMBERSHIP_DEDUCTION = "MONTHLY_MEMBERSHIP_DEDUCTION"
     const val MEMBERSHIP_RECEIPT = "MEMBERSHIP_RECEIPT"
     const val MEMBERSHIP_TO_SHARE = "MEMBERSHIP_TO_SHARE"
     const val SHARE_DEPOSIT = "SHARE_DEPOSIT"
@@ -55,16 +56,17 @@ internal object ShareTransactionType {
     const val LOAN_SHARE_DEDUCTION = "LOAN_SHARE_DEDUCTION"
 
     val all = listOf(
-        SALARY_DEDUCTION, MEMBERSHIP_RECEIPT, MEMBERSHIP_TO_SHARE,
+        SALARY_DEDUCTION, MONTHLY_MEMBERSHIP_DEDUCTION, MEMBERSHIP_RECEIPT, MEMBERSHIP_TO_SHARE,
         SHARE_DEPOSIT, SHARE_INTEREST, SHARE_WITHDRAWAL
     )
 
     fun label(type: String, marathi: Boolean): String = when (type) {
         SALARY_DEDUCTION -> if (marathi) "पगारातून कपात (नोंद)" else "Salary deduction (recorded)"
+        MONTHLY_MEMBERSHIP_DEDUCTION -> if (marathi) "मासिक सभासद वर्गणी कपात" else "Monthly membership salary deduction"
         MEMBERSHIP_RECEIPT -> if (marathi) "सोसायटीकडून प्रत्यक्ष जमा" else "Actual society receipt"
         MEMBERSHIP_TO_SHARE -> if (marathi) "सभासद निधी ते भागभांडवल हस्तांतरण" else "Membership-to-share transfer"
         SHARE_DEPOSIT -> if (marathi) "थेट भागभांडवल जमा" else "Direct share-capital deposit"
-        SHARE_INTEREST -> if (marathi) "भागभांडवल व्याज जमा" else "Share interest credit"
+        SHARE_INTEREST -> if (marathi) "भागभांडवल लाभांश जमा" else "Share dividend credit"
         SHARE_WITHDRAWAL -> if (marathi) "भागभांडवलातून पैसे काढणे" else "Share-capital withdrawal"
         LOAN_SHARE_DEDUCTION -> if (marathi) "कर्ज मंजुरीतून अनिवार्य १०% भागभांडवल" else "Compulsory 10% share from loan sanction"
         else -> type
@@ -83,6 +85,7 @@ internal data class ShareTransaction(
 
 internal data class ShareBalances(
     val salaryDeductionsPaise: Long,
+    val monthlyMembershipDeductionsPaise: Long,
     val actualReceiptsPaise: Long,
     val membershipBalancePaise: Long,
     val unreconciledDeductionsPaise: Long,
@@ -127,6 +130,79 @@ internal class ShareLedgerDatabase(context: Context) {
         }
     }
 
+
+    /** Save a new monthly membership amount effective from the first day of a month. */
+    fun setMonthlyMembershipAmount(societyId: Long, effectiveMonth: String, amountPaise: Long) {
+        val month = LocalDate.parse(effectiveMonth).withDayOfMonth(1).toString()
+        require(amountPaise > 0L) { "Monthly membership amount must be greater than zero." }
+        val existing = db.rawQuery(
+            "SELECT 1 FROM membership_monthly_amount_history WHERE society_id = ? AND effective_month = ?",
+            arrayOf(societyId.toString(), month)
+        ).use { it.moveToFirst() }
+        require(!existing) { "An amount is already configured for this effective month. Choose a later month." }
+        val values = ContentValues().apply {
+            put("society_id", societyId); put("effective_month", month)
+            put("amount_paise", amountPaise); put("created_at", System.currentTimeMillis())
+        }
+        db.insertOrThrow("membership_monthly_amount_history", null, values)
+    }
+
+    /**
+     * Generate any missing monthly deduction entries from the first configured
+     * month through the current month. Existing months are never duplicated.
+     */
+    fun generateMonthlyMembershipDeductions(societyId: Long, throughMonth: String = LocalDate.now().withDayOfMonth(1).toString()): Int {
+        val end = LocalDate.parse(throughMonth).withDayOfMonth(1)
+        val history = mutableListOf<Pair<LocalDate, Long>>()
+        db.rawQuery(
+            "SELECT effective_month, amount_paise FROM membership_monthly_amount_history WHERE society_id = ? ORDER BY effective_month, id",
+            arrayOf(societyId.toString())
+        ).use { c -> while (c.moveToNext()) history.add(LocalDate.parse(c.getString(0)) to c.getLong(1)) }
+        if (history.isEmpty()) return 0
+        var month = history.first().first
+        require(!end.isBefore(month)) { "The selected month is before the first configured membership month." }
+        var created = 0
+        db.beginTransaction()
+        try {
+            while (!month.isAfter(end)) {
+                val amount = history.lastOrNull { !it.first.isAfter(month) }?.second
+                if (amount != null) {
+                    val exists = db.rawQuery(
+                        "SELECT 1 FROM membership_monthly_deductions WHERE society_id = ? AND deduction_month = ?",
+                        arrayOf(societyId.toString(), month.toString())
+                    ).use { it.moveToFirst() }
+                    if (!exists) {
+                        val date = month.toString()
+                        validateChronologicalLedger(societyId, date, ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION, amount)
+                        val tx = ContentValues().apply {
+                            put("society_id", societyId); put("transaction_date", date)
+                            put("transaction_type", ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION)
+                            put("amount_paise", amount); put("reference", "Monthly membership deduction")
+                            put("notes", "Generated from the monthly membership amount effective in this month.")
+                            put("created_at", System.currentTimeMillis())
+                        }
+                        val txId = db.insertOrThrow("share_transactions", null, tx)
+                        val marker = ContentValues().apply {
+                            put("society_id", societyId); put("deduction_month", date)
+                            put("amount_paise", amount); put("transaction_id", txId)
+                            put("created_at", System.currentTimeMillis())
+                        }
+                        db.insertOrThrow("membership_monthly_deductions", null, marker)
+                        created++
+                    }
+                }
+                month = month.plusMonths(1)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return created
+    }
+
+    fun getLatestMonthlyMembershipAmount(societyId: Long): Pair<String, Long>? =
+        db.rawQuery("SELECT effective_month, amount_paise FROM membership_monthly_amount_history WHERE society_id = ? ORDER BY effective_month DESC LIMIT 1", arrayOf(societyId.toString())).use { c ->
+            if (c.moveToFirst()) c.getString(0) to c.getLong(1) else null
+        }
+
     fun getMembershipBalanceAsOf(societyId: Long, throughDate: String): Long {
         LocalDate.parse(throughDate)
         var balance = 0L
@@ -135,7 +211,7 @@ internal class ShareLedgerDatabase(context: Context) {
             .sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
             .forEach { entry ->
                 when (entry.type) {
-                    ShareTransactionType.MEMBERSHIP_RECEIPT ->
+                    ShareTransactionType.MEMBERSHIP_RECEIPT, ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION ->
                         balance = Math.addExact(balance, entry.amountPaise)
                     ShareTransactionType.MEMBERSHIP_TO_SHARE ->
                         balance = Math.subtractExact(balance, entry.amountPaise)
@@ -202,7 +278,7 @@ internal class ShareLedgerDatabase(context: Context) {
         entries.sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
             .forEach { entry ->
                 when (entry.type) {
-                    ShareTransactionType.MEMBERSHIP_RECEIPT ->
+                    ShareTransactionType.MEMBERSHIP_RECEIPT, ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION ->
                         membershipBalance = Math.addExact(membershipBalance, entry.amountPaise)
                     ShareTransactionType.MEMBERSHIP_TO_SHARE -> {
                         membershipBalance = Math.subtractExact(membershipBalance, entry.amountPaise)
@@ -245,10 +321,10 @@ internal class ShareLedgerDatabase(context: Context) {
         return db.insertOrThrow("society_share_rate_history", null, values)
     }
 
-    fun getShareInterestPreview(societyId: Long, financialYearStart: Int): List<MonthlyShareInterest> {
-        require(financialYearStart in 1900..9998) { "Enter a valid financial-year start year." }
+    /** Annual dividend uses the share capital balance as at 31 March before this financial year. */
+    fun getShareInterestPreview(societyId: Long, financialYearStart: Int): AnnualShareDividend {
+        require(financialYearStart in 1900..9998) { "Enter a valid financial year." }
         val start = LocalDate.of(financialYearStart, 4, 1)
-        val end = LocalDate.of(financialYearStart + 1, 4, 1)
         val entries = getTransactions(societyId).sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
         fun signedDelta(entry: ShareTransaction): Long? = when (entry.type) {
             ShareTransactionType.MEMBERSHIP_TO_SHARE, ShareTransactionType.SHARE_DEPOSIT,
@@ -256,17 +332,14 @@ internal class ShareLedgerDatabase(context: Context) {
             ShareTransactionType.SHARE_WITHDRAWAL -> Math.negateExact(entry.amountPaise)
             else -> null
         }
-        var opening = 0L
+        var qualifyingBalance = 0L
         entries.filter { LocalDate.parse(it.date).isBefore(start) }.forEach { entry ->
-            signedDelta(entry)?.let { opening = Math.addExact(opening, it) }
+            signedDelta(entry)?.let { qualifyingBalance = Math.addExact(qualifyingBalance, it) }
         }
-        require(opening >= 0L) { "Opening share balance is negative; correct the ledger before calculating interest." }
-        val changes = entries.mapNotNull { entry ->
-            val d = LocalDate.parse(entry.date)
-            val delta = signedDelta(entry)
-            if (delta != null && !d.isBefore(start) && d.isBefore(end)) ShareBalanceChange(d, delta) else null
-        }
-        return MonthlyClosingBalanceShareInterestCalculator.calculate(start, end, changes, getShareInterestRateHistory(societyId), opening)
+        require(qualifyingBalance >= 0L) { "Qualifying share balance is negative; correct the ledger before calculating dividend." }
+        val rate = getShareInterestRateHistory(societyId).singleOrNull { it.effectiveFrom == start }
+            ?: throw IllegalArgumentException("Save this financial year's annual dividend percentage with an effective date of 1 April $financialYearStart.")
+        return AnnualShareDividendCalculator.calculate(qualifyingBalance, rate.annualRatePercent)
     }
 
     fun isFinancialYearClosed(societyId: Long, financialYearStart: Int): Boolean =
@@ -290,20 +363,20 @@ internal class ShareLedgerDatabase(context: Context) {
             }
             require(!isShareInterestPosted(societyId, financialYearStart)) { "Share interest has already been posted for this financial year." }
             val preview = getShareInterestPreview(societyId, financialYearStart)
-            val total = preview.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
+            val total = preview.dividendPaise
             require(total == expectedTotalPaise) {
                 "The ledger or rate history changed after the preview. Recalculate and review the updated amount before posting."
             }
             if (total > 0L) {
                 val date = closingDate.toString()
                 validateChronologicalLedger(societyId, date, ShareTransactionType.SHARE_INTEREST, total)
-                val rateSummary = preview.map { it.annualRatePercent }.distinct().joinToString(", ")
+                val rateSummary = preview.annualRatePercent
                 val values = ContentValues().apply {
                     put("society_id", societyId); put("transaction_date", date)
                     put("transaction_type", ShareTransactionType.SHARE_INTEREST)
                     put("amount_paise", total)
                     put("reference", "FY $financialYearStart-${(financialYearStart + 1).toString().takeLast(2)} share interest")
-                    put("notes", "Annual credit calculated from monthly closing balances; annual rates used (%): $rateSummary.")
+                    put("notes", "Annual dividend calculated once on share capital held at the previous 31 March; annual rate (%): $rateSummary.")
                     put("created_at", System.currentTimeMillis())
                 }
                 db.insertOrThrow("share_transactions", null, values)
@@ -389,6 +462,7 @@ internal class ShareLedgerDatabase(context: Context) {
     fun getBalances(societyId: Long): ShareBalances {
         var salary = 0L
         var receipts = 0L
+        var monthlyMembership = 0L
         var transfers = 0L
         var deposits = 0L
         var interest = 0L
@@ -402,6 +476,7 @@ internal class ShareLedgerDatabase(context: Context) {
                 when (cursor.getString(0)) {
                     ShareTransactionType.SALARY_DEDUCTION -> salary = cursor.getLong(1)
                     ShareTransactionType.MEMBERSHIP_RECEIPT -> receipts = cursor.getLong(1)
+                    ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION -> monthlyMembership = cursor.getLong(1)
                     ShareTransactionType.MEMBERSHIP_TO_SHARE -> transfers = cursor.getLong(1)
                     ShareTransactionType.SHARE_DEPOSIT -> deposits = cursor.getLong(1)
                     ShareTransactionType.SHARE_INTEREST -> interest = cursor.getLong(1)
@@ -415,7 +490,7 @@ internal class ShareLedgerDatabase(context: Context) {
             arrayOf(societyId.toString())
         ).use { it.moveToFirst(); it.getLong(0) }
         require(reconciledSalary <= salary) { "Reconciliation ledger is inconsistent: matched salary amounts exceed recorded deductions." }
-        val membershipBalance = Math.subtractExact(receipts, transfers)
+        val membershipBalance = Math.subtractExact(Math.addExact(receipts, monthlyMembership), transfers)
         val shareCapital = Math.subtractExact(
             Math.addExact(Math.addExact(Math.addExact(deposits, transfers), interest), loanShareDeductions),
             withdrawals
@@ -424,6 +499,7 @@ internal class ShareLedgerDatabase(context: Context) {
         require(shareCapital >= 0L) { "Share ledger is inconsistent: withdrawals exceed available share capital." }
         return ShareBalances(
             salaryDeductionsPaise = salary,
+            monthlyMembershipDeductionsPaise = monthlyMembership,
             actualReceiptsPaise = receipts,
             membershipBalancePaise = membershipBalance,
             unreconciledDeductionsPaise = Math.subtractExact(salary, reconciledSalary),
@@ -454,7 +530,7 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     var shareInterestYear by remember { mutableStateOf((if (LocalDate.now().monthValue >= 4) LocalDate.now().year - 1 else LocalDate.now().year - 2).toString()) }
     var shareInterestRate by remember { mutableStateOf("") }
     var shareInterestEffectiveDate by remember { mutableStateOf("") }
-    var shareInterestPreview by remember { mutableStateOf<List<MonthlyShareInterest>?>(null) }
+    var shareInterestPreview by remember { mutableStateOf<AnnualShareDividend?>(null) }
     var selectedSalaryId by remember { mutableStateOf<Long?>(null) }
     var selectedReceiptId by remember { mutableStateOf<Long?>(null) }
     var reconciliationAmount by remember { mutableStateOf("") }
@@ -464,6 +540,8 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     var type by remember { mutableStateOf(ShareTransactionType.SALARY_DEDUCTION) }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var amount by remember { mutableStateOf("") }
+    var monthlyMembershipAmount by remember { mutableStateOf("") }
+    var monthlyMembershipEffectiveMonth by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
     var reference by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -473,6 +551,9 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         societies.addAll(societyDb.getAllSocieties())
         if (selectedSociety == null || societies.none { it.id == selectedSociety?.id }) {
             selectedSociety = societies.firstOrNull()
+        }
+        selectedSociety?.let { society ->
+            runCatching { ledger.generateMonthlyMembershipDeductions(society.id) }
         }
         transactions.clear()
         transactions.addAll(ledger.getTransactions(selectedSociety?.id))
@@ -489,8 +570,28 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         if (selectedSociety == null) {
             Text(if (isMarathi) "प्रथम सोसायटी नोंदवा." else "Add a society first.")
         } else {
+            val configuredMembership = selectedSociety?.let { ledger.getLatestMonthlyMembershipAmount(it.id) }
+            if (configuredMembership != null && monthlyMembershipAmount.isBlank()) monthlyMembershipAmount = money(configuredMembership.second)
+            Text(if (isMarathi) "मासिक सभासद वर्गणी" else "Monthly membership amount", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(monthlyMembershipAmount, { monthlyMembershipAmount = it }, label = { Text(if (isMarathi) "मासिक रक्कम (₹)" else "Monthly amount (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(monthlyMembershipEffectiveMonth, { monthlyMembershipEffectiveMonth = it }, label = { Text(if (isMarathi) "लागू महिना (YYYY-MM-DD)" else "Effective month (YYYY-MM-DD; use first day)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Text(if (isMarathi) "नवीन रक्कम दिलेल्या महिन्यापासून लागू होईल. मागील महिने भरण्यासाठी सुरुवातीचा महिना निवडा." else "A changed amount applies from the effective month. To enter previous deductions, set the first effective month and save; missing months will be filled automatically.", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = {
+                try {
+                    val society = selectedSociety ?: throw IllegalArgumentException("Select a society.")
+                    val month = LocalDate.parse(monthlyMembershipEffectiveMonth.trim()).withDayOfMonth(1).toString()
+                    val paise = BigDecimal(monthlyMembershipAmount.trim()).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+                    ledger.setMonthlyMembershipAmount(society.id, month, paise)
+                    val created = ledger.generateMonthlyMembershipDeductions(society.id)
+                    transactions.clear(); transactions.addAll(ledger.getTransactions(society.id))
+                    Toast.makeText(context, "$created monthly deduction(s) added.", Toast.LENGTH_LONG).show()
+                    monthlyMembershipEffectiveMonth = LocalDate.now().withDayOfMonth(1).toString()
+                } catch (e: Exception) { error = e.message ?: "Could not save monthly membership amount." }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (isMarathi) "मासिक रक्कम जतन करा व कपाती नोंदवा" else "Save amount and create missing monthly deductions") }
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             balances?.let { b ->
                 SummaryTile(if (isMarathi) "पगार कपात (नोंद)" else "Salary deductions recorded", b.salaryDeductionsPaise)
+                SummaryTile(if (isMarathi) "मासिक सभासद कपात" else "Monthly membership deductions", b.monthlyMembershipDeductionsPaise)
                 SummaryTile(if (isMarathi) "प्रत्यक्ष सोसायटी जमा" else "Actual society receipts", b.actualReceiptsPaise)
                 SummaryTile(if (isMarathi) "न जुळलेली कपात" else "Unreconciled deductions", b.unreconciledDeductionsPaise)
                 SummaryTile(if (isMarathi) "सभासद निधी शिल्लक" else "Membership balance", b.membershipBalancePaise)
@@ -521,7 +622,7 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                 shareInterestEffectiveDate = LocalDate.of(fy, 4, 1).toString()
                 shareInterestPreview = null; error = ""; showShareInterestDialog = true
             }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (isMarathi) "भागभांडवल व्याज मोजा / जमा करा" else "Calculate / post share interest")
+                Text(if (isMarathi) "भागभांडवल लाभांश मोजा / जमा करा" else "Calculate / post annual dividend")
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = {
@@ -646,11 +747,11 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
         val yearClosed = year != null && societyId != null && ledger.isFinancialYearClosed(societyId, year)
         AlertDialog(
             onDismissRequest = { showShareInterestDialog = false },
-            title = { Text(if (isMarathi) "भागभांडवल व्याज" else "Share-interest calculation and posting") },
+            title = { Text(if (isMarathi) "भागभांडवल व्याज" else "Share dividend calculation and posting") },
             text = {
                 Column(Modifier.height(480.dp).verticalScroll(rememberScrollState())) {
                     OutlinedTextField(shareInterestYear, { shareInterestYear = it.filter(Char::isDigit).take(4); shareInterestPreview = null }, label = { Text("Financial year start (e.g. 2025 = 2025–26)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    OutlinedTextField(shareInterestRate, { shareInterestRate = it; shareInterestPreview = null }, label = { Text("Annual share-interest rate (%)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(shareInterestRate, { shareInterestRate = it; shareInterestPreview = null }, label = { Text("Annual dividend rate (%)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(shareInterestEffectiveDate, { shareInterestEffectiveDate = it; shareInterestPreview = null }, label = { Text("Rate effective from (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Button(onClick = {
                         try {
@@ -675,12 +776,10 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                         Text(if (isMarathi) "व्याज पूर्वावलोकन" else "Calculate preview")
                     }
                     shareInterestPreview?.let { rows ->
-                        Text("Monthly closing-balance preview", style = MaterialTheme.typography.titleSmall)
-                        rows.forEach { row ->
-                            Text("${row.month}: closing ₹${money(row.closingBalancePaise)} × ${row.annualRatePercent}% → ₹${money(row.interestPaise)}")
-                        }
-                        val total = rows.fold(0L) { sum, row -> Math.addExact(sum, row.interestPaise) }
-                        Text("Total interest: ₹${money(total)}", style = MaterialTheme.typography.titleMedium)
+                        Text("Annual dividend on previous 31 March share balance", style = MaterialTheme.typography.titleSmall)
+                        Text("Qualifying share balance: ₹${money(rows.qualifyingBalancePaise)}")
+                        Text("Annual dividend rate: ${rows.annualRatePercent}%")
+                        Text("Annual dividend: ₹${money(rows.dividendPaise)}", style = MaterialTheme.typography.titleMedium)
                     }
                     if (!yearClosed && year != null) Text(
                         "Close this society's financial year first. The 31 March membership-to-share transfer must be included in the March closing balance before interest is posted.",
@@ -688,16 +787,16 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                     )
                     if (alreadyPosted) Text("Interest has already been posted for this financial year. Duplicate posting is blocked.", color = MaterialTheme.colorScheme.error)
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-                    Text("This workflow uses monthly closing share balance and the dated annual rates saved above. Confirm that this matches the society's rules. Posting creates dated ledger entries and cannot be edited or deleted.", style = MaterialTheme.typography.bodySmall)
+                    Text("This workflow applies one annual dividend percentage to the share balance as at 31 March before the financial year. New share deposits and membership transfers during the current financial year qualify from the next year. Posting creates a dated ledger entry and cannot be edited or deleted.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 Button(enabled = shareInterestPreview != null && year != null && societyId != null && yearClosed && !alreadyPosted && !LocalDate.now().isBefore(LocalDate.of(year + 1, 3, 31)), onClick = {
                     try {
-                        val expectedTotal = shareInterestPreview!!.fold(0L) { sum, month -> Math.addExact(sum, month.interestPaise) }
+                        val expectedTotal = shareInterestPreview!!.dividendPaise
                         val total = ledger.postShareInterest(societyId!!, year!!, expectedTotal)
                         refresh(); shareInterestPreview = null; showShareInterestDialog = false
-                        Toast.makeText(context, "Posted share interest: ₹${money(total)}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, "Posted annual dividend: ₹${money(total)}", Toast.LENGTH_LONG).show()
                     } catch (e: Exception) { error = e.message ?: "Could not post share interest." }
                 }) { Text(if (isMarathi) "पूर्वावलोकन जमा करा" else "Confirm and post preview") }
             },
@@ -774,12 +873,12 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
 
     if (showSocietyPicker) {
         AlertDialog(onDismissRequest = { showSocietyPicker = false }, title = { Text(if (isMarathi) "सोसायटी निवडा" else "Select society") },
-            text = { Column { societies.forEach { s -> TextButton(onClick = { selectedSociety = s; transactions.clear(); transactions.addAll(ledger.getTransactions(s.id)); showSocietyPicker = false }, modifier = Modifier.fillMaxWidth()) { Text(s.name) } } } },
+            text = { Column { societies.forEach { s -> TextButton(onClick = { selectedSociety = s; transactions.clear(); transactions.addAll(ledger.getTransactions(s.id)); val configured = ledger.getLatestMonthlyMembershipAmount(s.id); monthlyMembershipAmount = configured?.second?.let { money(it) } ?: ""; val nextMonth = LocalDate.now().withDayOfMonth(1).plusMonths(1); val afterConfigured = configured?.first?.let { LocalDate.parse(it).plusMonths(1) } ?: nextMonth; monthlyMembershipEffectiveMonth = maxOf(nextMonth, afterConfigured).toString(); error = ""; showSocietyPicker = false }, modifier = Modifier.fillMaxWidth()) { Text(s.name) } } } },
             confirmButton = { TextButton(onClick = { showSocietyPicker = false }) { Text(if (isMarathi) "बंद" else "Close") } })
     }
     if (showTypePicker) {
         AlertDialog(onDismissRequest = { showTypePicker = false }, title = { Text(if (isMarathi) "व्यवहार प्रकार निवडा" else "Choose transaction type") },
-            text = { Column { ShareTransactionType.all.forEach { t -> TextButton(onClick = { type = t; showTypePicker = false }, modifier = Modifier.fillMaxWidth()) { Text(ShareTransactionType.label(t, isMarathi)) } } } },
+            text = { Column { ShareTransactionType.all.filterNot { it == ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION }.forEach { t -> TextButton(onClick = { type = t; showTypePicker = false }, modifier = Modifier.fillMaxWidth()) { Text(ShareTransactionType.label(t, isMarathi)) } } } },
             confirmButton = { TextButton(onClick = { showTypePicker = false }) { Text(if (isMarathi) "बंद" else "Close") } })
     }
 }
@@ -812,11 +911,9 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     val loanDb = remember { LoanDatabase(context.applicationContext) }
     val societies = remember { mutableStateListOf<Society>() }
     val loans = remember { mutableStateListOf<Loan>() }
-    val auditEvents = remember { mutableStateListOf<AuditEvent>() }
     LaunchedEffect(Unit) {
         societies.clear(); societies.addAll(societyDb.getAllSocieties())
         loans.clear(); loans.addAll(loanDb.getAllLoans())
-        auditEvents.clear(); auditEvents.addAll(societyDb.getRecentAuditEvents(25))
     }
     val loanBalances = loans.map { loan -> loanDb.getLoanBalance(loan.id) }
     val totalPrincipal = loanBalances.fold(0L) { total, balance -> Math.addExact(total, balance.principalOutstandingPaise) }
@@ -843,9 +940,6 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             add("${society.name} | loan principal INR ${money(loans.filter { it.societyId == society.id }.fold(0L) { sum, loan -> Math.addExact(sum, loanDb.getLoanBalance(loan.id).principalOutstandingPaise) })} | membership INR ${money(share.membershipBalancePaise)} | share capital INR ${money(share.shareCapitalPaise)} | unreconciled deductions INR ${money(share.unreconciledDeductionsPaise)}")
         }
         add("")
-        add("Recent audit trail")
-        auditEvents.forEach { add("${it.eventDate} | ${it.entityType} #${it.entityId} | ${it.action} | ${it.details}") }
-        add("")
         add("Disclaimer: This report reflects records entered in the app and is not an audited statement.")
     }
     val csvRows = buildList {
@@ -863,7 +957,6 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
             add(listOf("Society", society.name, "Share capital (INR)", money(share.shareCapitalPaise)))
             add(listOf("Society", society.name, "Unreconciled deductions (INR)", money(share.unreconciledDeductionsPaise)))
         }
-        auditEvents.forEach { add(listOf("Audit", it.eventDate, "${it.entityType} #${it.entityId} ${it.action}", it.details)) }
     }
     val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) runCatching { exportReportsPdf(context, uri, reportLines) }
@@ -915,16 +1008,6 @@ internal fun ReportsScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
                     Text((if (isMarathi) "सभासद निधी: ₹" else "Membership balance: ₹") + money(share.membershipBalancePaise))
                     Text((if (isMarathi) "भागभांडवल: ₹" else "Share capital: ₹") + money(share.shareCapitalPaise))
                     Text((if (isMarathi) "न जुळलेली कपात: ₹" else "Unreconciled deductions: ₹") + money(share.unreconciledDeductionsPaise))
-                }
-            }
-        }
-        item { Text(if (isMarathi) "अलीकडील लेखापरीक्षण नोंदी" else "Recent audit trail", style = MaterialTheme.typography.titleMedium) }
-        items(auditEvents, key = { it.id }) { event ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("${event.entityType} #${event.entityId} • ${event.action}", style = MaterialTheme.typography.titleSmall)
-                    Text(event.eventDate, style = MaterialTheme.typography.bodySmall)
-                    Text(event.details, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
