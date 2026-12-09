@@ -28,3 +28,9 @@ object AnnualShareDividendCalculator {
         )
     }
 }
+
+/** Dated annual-rate entry shared by loan and society share-rate histories. */
+data class ShareInterestRate(
+    val effectiveFrom: java.time.LocalDate,
+    val annualRatePercent: String
+)
