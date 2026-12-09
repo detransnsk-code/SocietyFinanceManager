@@ -47,6 +47,7 @@ import java.util.zip.ZipOutputStream
 
 internal object ShareTransactionType {
     const val SALARY_DEDUCTION = "SALARY_DEDUCTION"
+    const val MONTHLY_MEMBERSHIP_DEDUCTION = "MONTHLY_MEMBERSHIP_DEDUCTION"
     const val MEMBERSHIP_RECEIPT = "MEMBERSHIP_RECEIPT"
     const val MEMBERSHIP_TO_SHARE = "MEMBERSHIP_TO_SHARE"
     const val SHARE_DEPOSIT = "SHARE_DEPOSIT"
@@ -55,12 +56,13 @@ internal object ShareTransactionType {
     const val LOAN_SHARE_DEDUCTION = "LOAN_SHARE_DEDUCTION"
 
     val all = listOf(
-        SALARY_DEDUCTION, MEMBERSHIP_RECEIPT, MEMBERSHIP_TO_SHARE,
+        SALARY_DEDUCTION, MONTHLY_MEMBERSHIP_DEDUCTION, MEMBERSHIP_RECEIPT, MEMBERSHIP_TO_SHARE,
         SHARE_DEPOSIT, SHARE_INTEREST, SHARE_WITHDRAWAL
     )
 
     fun label(type: String, marathi: Boolean): String = when (type) {
         SALARY_DEDUCTION -> if (marathi) "पगारातून कपात (नोंद)" else "Salary deduction (recorded)"
+        MONTHLY_MEMBERSHIP_DEDUCTION -> if (marathi) "मासिक सभासद वर्गणी कपात" else "Monthly membership salary deduction"
         MEMBERSHIP_RECEIPT -> if (marathi) "सोसायटीकडून प्रत्यक्ष जमा" else "Actual society receipt"
         MEMBERSHIP_TO_SHARE -> if (marathi) "सभासद निधी ते भागभांडवल हस्तांतरण" else "Membership-to-share transfer"
         SHARE_DEPOSIT -> if (marathi) "थेट भागभांडवल जमा" else "Direct share-capital deposit"
@@ -127,6 +129,79 @@ internal class ShareLedgerDatabase(context: Context) {
         }
     }
 
+
+    /** Save a new monthly membership amount effective from the first day of a month. */
+    fun setMonthlyMembershipAmount(societyId: Long, effectiveMonth: String, amountPaise: Long) {
+        val month = LocalDate.parse(effectiveMonth).withDayOfMonth(1).toString()
+        require(amountPaise > 0L) { "Monthly membership amount must be greater than zero." }
+        val existing = db.rawQuery(
+            "SELECT 1 FROM membership_monthly_amount_history WHERE society_id = ? AND effective_month = ?",
+            arrayOf(societyId.toString(), month)
+        ).use { it.moveToFirst() }
+        require(!existing) { "An amount is already configured for this effective month. Choose a later month." }
+        val values = ContentValues().apply {
+            put("society_id", societyId); put("effective_month", month)
+            put("amount_paise", amountPaise); put("created_at", System.currentTimeMillis())
+        }
+        db.insertOrThrow("membership_monthly_amount_history", null, values)
+    }
+
+    /**
+     * Generate any missing monthly deduction entries from the first configured
+     * month through the current month. Existing months are never duplicated.
+     */
+    fun generateMonthlyMembershipDeductions(societyId: Long, throughMonth: String = LocalDate.now().withDayOfMonth(1).toString()): Int {
+        val end = LocalDate.parse(throughMonth).withDayOfMonth(1)
+        val history = mutableListOf<Pair<LocalDate, Long>>()
+        db.rawQuery(
+            "SELECT effective_month, amount_paise FROM membership_monthly_amount_history WHERE society_id = ? ORDER BY effective_month, id",
+            arrayOf(societyId.toString())
+        ).use { c -> while (c.moveToNext()) history.add(LocalDate.parse(c.getString(0)) to c.getLong(1)) }
+        if (history.isEmpty()) return 0
+        var month = history.first().first
+        require(!end.isBefore(month)) { "The selected month is before the first configured membership month." }
+        var created = 0
+        db.beginTransaction()
+        try {
+            while (!month.isAfter(end)) {
+                val amount = history.lastOrNull { !it.first.isAfter(month) }?.second
+                if (amount != null) {
+                    val exists = db.rawQuery(
+                        "SELECT 1 FROM membership_monthly_deductions WHERE society_id = ? AND deduction_month = ?",
+                        arrayOf(societyId.toString(), month.toString())
+                    ).use { it.moveToFirst() }
+                    if (!exists) {
+                        val date = month.toString()
+                        validateChronologicalLedger(societyId, date, ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION, amount)
+                        val tx = ContentValues().apply {
+                            put("society_id", societyId); put("transaction_date", date)
+                            put("transaction_type", ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION)
+                            put("amount_paise", amount); put("reference", "Monthly membership deduction")
+                            put("notes", "Generated from the monthly membership amount effective in this month.")
+                            put("created_at", System.currentTimeMillis())
+                        }
+                        val txId = db.insertOrThrow("share_transactions", null, tx)
+                        val marker = ContentValues().apply {
+                            put("society_id", societyId); put("deduction_month", date)
+                            put("amount_paise", amount); put("transaction_id", txId)
+                            put("created_at", System.currentTimeMillis())
+                        }
+                        db.insertOrThrow("membership_monthly_deductions", null, marker)
+                        created++
+                    }
+                }
+                month = month.plusMonths(1)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return created
+    }
+
+    fun getLatestMonthlyMembershipAmount(societyId: Long): Pair<String, Long>? =
+        db.rawQuery("SELECT effective_month, amount_paise FROM membership_monthly_amount_history WHERE society_id = ? ORDER BY effective_month DESC LIMIT 1", arrayOf(societyId.toString())).use { c ->
+            if (c.moveToFirst()) c.getString(0) to c.getLong(1) else null
+        }
+
     fun getMembershipBalanceAsOf(societyId: Long, throughDate: String): Long {
         LocalDate.parse(throughDate)
         var balance = 0L
@@ -135,7 +210,7 @@ internal class ShareLedgerDatabase(context: Context) {
             .sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
             .forEach { entry ->
                 when (entry.type) {
-                    ShareTransactionType.MEMBERSHIP_RECEIPT ->
+                    ShareTransactionType.MEMBERSHIP_RECEIPT, ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION ->
                         balance = Math.addExact(balance, entry.amountPaise)
                     ShareTransactionType.MEMBERSHIP_TO_SHARE ->
                         balance = Math.subtractExact(balance, entry.amountPaise)
@@ -202,7 +277,7 @@ internal class ShareLedgerDatabase(context: Context) {
         entries.sortedWith(compareBy<ShareTransaction> { it.date }.thenBy { it.id })
             .forEach { entry ->
                 when (entry.type) {
-                    ShareTransactionType.MEMBERSHIP_RECEIPT ->
+                    ShareTransactionType.MEMBERSHIP_RECEIPT, ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION ->
                         membershipBalance = Math.addExact(membershipBalance, entry.amountPaise)
                     ShareTransactionType.MEMBERSHIP_TO_SHARE -> {
                         membershipBalance = Math.subtractExact(membershipBalance, entry.amountPaise)
