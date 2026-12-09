@@ -337,8 +337,8 @@ internal class ShareLedgerDatabase(context: Context) {
             signedDelta(entry)?.let { qualifyingBalance = Math.addExact(qualifyingBalance, it) }
         }
         require(qualifyingBalance >= 0L) { "Qualifying share balance is negative; correct the ledger before calculating dividend." }
-        val rate = getShareInterestRateHistory(societyId).filter { !it.effectiveFrom.isAfter(start) }.maxByOrNull { it.effectiveFrom }
-            ?: throw IllegalArgumentException("Save the annual dividend percentage effective from 1 April of this financial year or earlier.")
+        val rate = getShareInterestRateHistory(societyId).singleOrNull { it.effectiveFrom == start }
+            ?: throw IllegalArgumentException("Save this financial year's annual dividend percentage with an effective date of 1 April $financialYearStart.")
         return AnnualShareDividendCalculator.calculate(qualifyingBalance, rate.annualRatePercent)
     }
 
