@@ -883,7 +883,7 @@ internal fun SharesScreen(isMarathi: Boolean, modifier: Modifier = Modifier) {
     }
     if (showTypePicker) {
         AlertDialog(onDismissRequest = { showTypePicker = false }, title = { Text(if (isMarathi) "व्यवहार प्रकार निवडा" else "Choose transaction type") },
-            text = { Column { ShareTransactionType.all.forEach { t -> TextButton(onClick = { type = t; showTypePicker = false }, modifier = Modifier.fillMaxWidth()) { Text(ShareTransactionType.label(t, isMarathi)) } } } },
+            text = { Column { ShareTransactionType.all.filterNot { it == ShareTransactionType.MONTHLY_MEMBERSHIP_DEDUCTION }.forEach { t -> TextButton(onClick = { type = t; showTypePicker = false }, modifier = Modifier.fillMaxWidth()) { Text(ShareTransactionType.label(t, isMarathi)) } } } },
             confirmButton = { TextButton(onClick = { showTypePicker = false }) { Text(if (isMarathi) "बंद" else "Close") } })
     }
 }
